@@ -126,11 +126,17 @@ $router->set405(function (array $allowed) { /* ... */ });
 `HEAD` is served by an explicit `HEAD` route if one exists, and by the `GET`
 route otherwise. the handler runs, its output is measured into
 `Content-Length` and then discarded, so the headers are what `GET` would have
-sent and the body is empty. a `Content-Length` the handler sets itself is kept.
-because of that, `Allow` lists `HEAD` wherever it lists `GET`.
+sent and the body is empty. the 404 and 405 handlers are treated the same way.
+a `Content-Length` the handler sets itself is kept.
 
-if a `GET` handler must not run for a `HEAD` request (side effects, an
-expensive render, an audit log), turn the fallback off:
+`Content-Length` is only added when it would be true: not when the handler set
+`Transfer-Encoding` or `Content-Encoding`, not on a 1xx, 204, 205 or 304
+response, and not when an outer output buffer or `zlib.output_compression`
+transforms the bytes after they are measured.
+
+by default `Allow` lists `HEAD` wherever it lists `GET`. if a `GET` handler
+must not run for a `HEAD` request (side effects, an expensive render, an audit
+log), turn the fallback off:
 
 ```
 $router->headFallsBackToGet = false;
@@ -138,8 +144,8 @@ $router->headFallsBackToGet = false;
 
 `HEAD` then has to be registered explicitly, and `Allow` stops advertising it.
 
-`OPTIONS` is not answered by the router; it falls through to whatever the
-application does with it.
+`OPTIONS` has no special handling, so it is either answered by an `OPTIONS`
+route you register or it is a 405 naming the methods that path does answer.
 
 capture groups are passed to the handler as arguments:
 
@@ -175,7 +181,10 @@ same route are discarded. php cannot unpack the mixed result anyway, since
   registration instead of silently 404ing on every request.
 - if pcre fails on a request, the response is 500 (or 400 for invalid utf-8)
   rather than 404, and the request does not fall through to a broader route.
-- an empty request target or a missing request method is now 400, not 404.
+- an empty request target, an absent one, a target that is not origin-form or
+  absolute-form, or a missing request method is now 400, not 404.
+- an invalid method token (an empty string from `'GET|'`, or a non-string) now
+  throws `InvalidArgumentException` at registration.
 - a request whose path matches but whose method does not is now `405` with an
   `Allow` header, instead of `404`.
 - `HEAD` is answered by the `GET` route, with the body discarded.

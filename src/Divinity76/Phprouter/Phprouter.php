@@ -21,6 +21,13 @@ class Phprouter
 
     private const ROUTE_INDEX_ANCHORED = 3;
 
+    /**
+     * an http method token, per RFC 9110 5.6.2. used to reject typos that
+     * would otherwise produce a route that can never match, or an invalid
+     * Allow header.
+     */
+    private const METHOD_TOKEN = '/\A[!#$%&\'*+.^_`|~0-9A-Za-z-]+\z/';
+
     private array $routes = [];
 
     private $not_found_cb = null;
@@ -58,9 +65,9 @@ class Phprouter
             $verbs = $m[0];
             $rex = substr($rex, strlen($verbs));
         }
-        // \x01 as the delimiter. '#' would collide with regex syntax that can
-        // appear inside a route, such as (?#comment) or a (?x) mode comment;
-        // a request path itself can never contain a raw '#'.
+        // \x01 as the delimiter. '#' would collide with regex syntax that a
+        // route can legitimately contain, such as (?#comment) or a (?x) mode
+        // comment.
         // (?:...) keeps a top-level alternation inside the anchors.
         // \z instead of $ because $ also matches before a trailing newline.
         $rex = "\x01" . $verbs . "^(?:" . $rex . ")\z\x01";
@@ -82,8 +89,16 @@ class Phprouter
         if (is_string($methods)) {
             $methods = $methods === '' ? [] : explode('|', $methods);
         }
+        $methods = array_values($methods);
         if ($methods === []) {
             throw new \InvalidArgumentException("methods cannot be empty");
+        }
+        foreach ($methods as $method) {
+            if (!is_string($method) || preg_match(self::METHOD_TOKEN, $method) !== 1) {
+                throw new \InvalidArgumentException(
+                    "invalid method, expected an http token: " . var_export($method, true)
+                );
+            }
         }
         // fail at registration, not on a request, when the regex is broken.
         // the pcre warning is deliberately not suppressed: it names the
@@ -127,8 +142,7 @@ class Phprouter
      * respond 405: the path exists, but not for this method.
      *
      * RFC 9110 15.5.6 requires an Allow header listing what the resource does
-     * support. GET and HEAD imply each other, since HEAD is GET without the
-     * body (9.3.2), so both are advertised together.
+     * support.
      */
     private function trigger405(array $allowed): void
     {
@@ -142,9 +156,9 @@ class Phprouter
 
     /**
      * a route registered for GET also answers HEAD, since HEAD is GET without
-     * the body, so HEAD is advertised wherever GET is. the reverse does not
-     * hold: a route registered only for HEAD is not advertised as accepting
-     * GET, because it would not.
+     * the body (RFC 9110 9.3.2), so HEAD is advertised wherever GET is. the
+     * reverse does not hold: a route registered only for HEAD is not advertised
+     * as accepting GET, because it would not.
      *
      * @param array $methods
      * @return string[] de-duplicated, order preserved
@@ -167,17 +181,15 @@ class Phprouter
      * as sent: nothing is percent-decoded, so %2F stays %2F, and no other byte
      * is touched either. the raw target is still in $_SERVER['REQUEST_URI'].
      *
-     * absolute-form targets (proxy-style) and other non-origin forms go
-     * through parse_url(), which reports the path per uri rules: that is not a
-     * byte-preserving contract, and it also accepts things that are not
-     * ordinary request paths ('*', authority-form, relative targets).
+     * absolute-form targets (proxy-style) are parsed as uris, which is not a
+     * byte-preserving contract.
      *
-     * returns '' when the target is empty or cannot be parsed; run() reports
-     * 400.
+     * returns '' when the target is absent, is not a request target this router
+     * understands, or cannot be parsed; run() reports 400.
      */
     public function getRequestPath(): string
     {
-        $uri = $_SERVER['REQUEST_URI'] ?? '/';
+        $uri = $_SERVER['REQUEST_URI'] ?? '';
         if ($uri === '') {
             return '';
         }
@@ -189,7 +201,12 @@ class Phprouter
             $pos = strpos($uri, '?');
             return $pos === false ? $uri : substr($uri, 0, $pos);
         }
-        // absolute-form (proxy-style requests) and anything else.
+        // only absolute-form is understood here. anything else ('*', a
+        // relative target, authority-form from CONNECT) is not an ordinary
+        // request path, so it is refused rather than routed to '/'.
+        if (preg_match('#\A[A-Za-z][A-Za-z0-9+.\-]*://#', $uri) !== 1) {
+            return '';
+        }
         // parse_url() must not see an origin-form path: it would read a
         // leading "//" as the start of an authority component.
         $path = parse_url($uri, PHP_URL_PATH);
@@ -208,8 +225,8 @@ class Phprouter
      * dispatch the request and return the status the router decided on:
      * 200 when a route matched, 404 when the 404 handler ran, 405 when the
      * path exists but not for this method, 400 for an unusable request (empty
-     * target, missing method, target that could not be parsed, or a path a
-     * `u`-mode route could not decode), 500 when pcre failed.
+     * or unparseable target, missing method, or a path a UTF-8 mode route
+     * could not decode), 500 when pcre failed.
      *
      * on a match the router sets 200 before invoking the handler, so a status
      * set before run() is overwritten; the handler can set its own afterwards.
@@ -225,6 +242,7 @@ class Phprouter
             http_response_code(400);
             return 400;
         }
+        $isHead = $requestMethod === 'HEAD';
         // HEAD is GET without the response body (RFC 9110 9.3.2), so a HEAD
         // request is served by a HEAD route when one exists and by the GET
         // route otherwise. the methods are tried in that order rather than in
@@ -232,16 +250,15 @@ class Phprouter
         // $headFallsBackToGet turns the GET fallback off, for handlers whose
         // side effects must not run for a HEAD request.
         $methodsToTry = [$requestMethod];
-        if ($requestMethod === 'HEAD' && $this->headFallsBackToGet) {
+        if ($isHead && $this->headFallsBackToGet) {
             $methodsToTry[] = 'GET';
         }
-        $isHead = $requestMethod === 'HEAD';
         foreach ($methodsToTry as $tryMethod) {
-            $matches = [];
             foreach ($this->routes as $route) {
                 if (!in_array($tryMethod, $route[self::ROUTE_INDEX_METHODS], true)) {
                     continue;
                 }
+                $matches = [];
                 $result = preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL);
                 if ($result === false) {
                     // pcre refused to evaluate the route. invalid utf-8 in the
@@ -262,14 +279,25 @@ class Phprouter
                     // way, an anchored route must cover the whole path.
                     continue;
                 }
+                if (!self::capturesFitSubject($matches, $requestPath)) {
+                    // pcre handed back bytes that cannot have come from the
+                    // request. this happens with (*UTF) on invalid utf-8, where
+                    // an unanchored route can report a capture longer than the
+                    // subject, reading past it. never dispatch such a match.
+                    http_response_code(400);
+                    return 400;
+                }
                 http_response_code(200);
                 $args = self::buildArguments($matches);
+                $cb = $route[self::ROUTE_INDEX_CALLBACK];
                 if ($isHead) {
                     // run the handler for its headers and side effects, but do
                     // not let it write a body.
-                    self::callDiscardingOutput($route[self::ROUTE_INDEX_CALLBACK], $args);
+                    self::callDiscardingOutput(static function () use ($cb, $args): void {
+                        $cb(...$args);
+                    });
                 } else {
-                    ($route[self::ROUTE_INDEX_CALLBACK])(...$args);
+                    $cb(...$args);
                 }
                 return 200;
             }
@@ -278,12 +306,53 @@ class Phprouter
         // under other methods, which is a 405 rather than a 404. this second
         // pass costs nothing on the normal path.
         $allowed = $this->allowedMethods($requestPath);
+        if (is_int($allowed)) {
+            // a route for another method could not be evaluated. report that
+            // rather than pretending the path does not exist.
+            http_response_code($allowed);
+            return $allowed;
+        }
         if ($allowed !== []) {
-            $this->trigger405($allowed);
+            $this->callErrorHandler($isHead, function () use ($allowed): void {
+                $this->trigger405($allowed);
+            });
             return 405;
         }
-        $this->trigger404($requestPath, $requestMethod);
+        $this->callErrorHandler($isHead, function () use ($requestPath, $requestMethod): void {
+            $this->trigger404($requestPath, $requestMethod);
+        });
         return 404;
+    }
+
+    /**
+     * invoke the 404/405 handler, discarding and measuring its body on a HEAD
+     * request the same way a route handler's body is treated.
+     */
+    private function callErrorHandler(bool $isHead, callable $cb): void
+    {
+        if ($isHead) {
+            self::callDiscardingOutput($cb);
+        } else {
+            $cb();
+        }
+    }
+
+    /**
+     * does every capture fit inside the subject it came from?
+     *
+     * a capture can never be longer than the text it was taken from, so a
+     * longer one means pcre reported bytes it never read. refusing is cheaper
+     * and safer than reasoning about which patterns trigger it.
+     */
+    private static function capturesFitSubject(array $matches, string $subject): bool
+    {
+        $max = strlen($subject);
+        foreach ($matches as $value) {
+            if (is_string($value) && strlen($value) > $max) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -295,51 +364,98 @@ class Phprouter
      * is how a client sizes a download without fetching it. the body is
      * produced and measured here, then discarded.
      *
-     * a Content-Length the handler set itself is left alone, since it knows
-     * more than we do (streaming, compression, a body it deliberately did not
-     * produce).
+     * a callback buffer counts what is written and returns '' so nothing is
+     * kept: the body is never held in memory just to be measured.
      *
      * the buffer level is restored to whatever it was before the call rather
      * than closed once: a handler that opens a buffer of its own and does not
      * close it would otherwise leave the level raised, swallowing output for
      * the rest of the request.
-     *
-     * @param array $args
      */
-    private static function callDiscardingOutput(callable $cb, array $args): void
+    private static function callDiscardingOutput(callable $cb): void
     {
         $level = ob_get_level();
         $length = 0;
-        // a callback buffer counts what the handler writes and returns '' so
-        // nothing is kept: the body is never held in memory just to be
-        // measured. ob_get_clean() + strlen() would copy the whole body out
-        // and then throw the copy away.
         ob_start(static function (string $chunk) use (&$length): string {
             $length += strlen($chunk);
             return '';
         }, 65536);
         try {
-            $cb(...$args);
+            $cb();
         } finally {
             while (ob_get_level() > $level) {
-                // the topmost buffer is ours. ob_end_clean() runs our callback
-                // for whatever is still in it, so it must not be counted here
-                // as well. buffers the handler opened itself are not seen by
-                // the callback, so they are counted before being discarded.
-                if (ob_get_level() > $level + 1) {
-                    $length += (int) ob_get_length();
+                $status = ob_get_status();
+                $flags = (int) ($status['flags'] ?? 0);
+                if (($flags & PHP_OUTPUT_HANDLER_REMOVABLE) === 0) {
+                    // this buffer cannot be closed. calling ob_end_clean()
+                    // anyway returns false forever and spins the request.
+                    break;
                 }
-                ob_end_clean();
+                if (ob_get_level() === $level + 1) {
+                    // ours: closing it runs our callback on whatever is left.
+                    ob_end_clean();
+                } elseif (($flags & PHP_OUTPUT_HANDLER_FLUSHABLE) !== 0) {
+                    // the handler's own buffer: flush it into ours so its
+                    // output callbacks run and the bytes are counted as GET
+                    // would have produced them.
+                    ob_end_flush();
+                } else {
+                    // not flushable: count what is there and drop it.
+                    $length += (int) ob_get_length();
+                    ob_end_clean();
+                }
             }
         }
-        if ($length > 0 && !headers_sent() && !self::hasHeader('Content-Length')) {
-            header('Content-Length: ' . $length);
-        }
+        self::setContentLength($length);
     }
 
     /**
-     * has a response header already been set? checked because a handler is
-     * allowed to set Content-Length itself, and we must not overwrite it.
+     * advertise the measured body length, unless that would be wrong.
+     */
+    private static function setContentLength(int $length): void
+    {
+        if ($length <= 0 || headers_sent()) {
+            return;
+        }
+        // a handler that set the length knows something we do not (streaming,
+        // a body it deliberately did not produce).
+        if (self::hasHeader('Content-Length')) {
+            return;
+        }
+        // RFC 9110 8.6: a message cannot carry both, and a proxy may reject or
+        // mis-frame it.
+        if (self::hasHeader('Transfer-Encoding') || self::hasHeader('Content-Encoding')) {
+            return;
+        }
+        $status = http_response_code();
+        if (is_int($status) && (($status >= 100 && $status < 200) || $status === 204 || $status === 205 || $status === 304)) {
+            // these responses carry no content, or in the 304 case a length we
+            // did not compute.
+            return;
+        }
+        if (self::outputIsTransformed()) {
+            // an outer buffer compresses or rewrites the bytes after we have
+            // measured them, so our number would not be what GET sends.
+            return;
+        }
+        header('Content-Length: ' . $length);
+    }
+
+    /**
+     * is anything in front of us rewriting the bytes we measured?
+     */
+    private static function outputIsTransformed(): bool
+    {
+        foreach (ob_get_status(true) as $status) {
+            if (($status['name'] ?? 'default output handler') !== 'default output handler') {
+                return true;
+            }
+        }
+        return (bool) ini_get('zlib.output_compression');
+    }
+
+    /**
+     * has a response header already been set?
      */
     private static function hasHeader(string $name): bool
     {
@@ -355,14 +471,23 @@ class Phprouter
     /**
      * every method any route allows for this path, across all matching routes.
      *
-     * @return string[]
+     * returns an int status instead when a route could not be evaluated, so
+     * that a pcre failure is not silently reported as "no such path".
+     *
+     * @return string[]|int
      */
-    private function allowedMethods(string $requestPath): array
+    private function allowedMethods(string $requestPath): array|int
     {
         $allowed = [];
         foreach ($this->routes as $route) {
-            if ($this->routeMatchesPath($route, $requestPath)) {
-                array_push($allowed, ...$route[self::ROUTE_INDEX_METHODS]);
+            $state = $this->routeMatchesPath($route, $requestPath);
+            if (is_int($state)) {
+                return $state;
+            }
+            if ($state) {
+                foreach ($route[self::ROUTE_INDEX_METHODS] as $method) {
+                    $allowed[] = $method;
+                }
             }
         }
         return array_values(array_unique($allowed));
@@ -371,14 +496,23 @@ class Phprouter
     /**
      * does this route's pattern cover the path, ignoring method? used only to
      * work out whether a method mismatch is a 405 rather than a 404.
+     *
+     * @return bool|int true/false, or an int http status when pcre failed
      */
-    private function routeMatchesPath(array $route, string $requestPath): bool
+    private function routeMatchesPath(array $route, string $requestPath): bool|int
     {
         $matches = [];
-        if (preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL) !== 1) {
+        $result = preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL);
+        if ($result === false) {
+            return preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
+        }
+        if ($result !== 1) {
             return false;
         }
-        return !$route[self::ROUTE_INDEX_ANCHORED] || $matches[0] === $requestPath;
+        if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
+            return false;
+        }
+        return self::capturesFitSubject($matches, $requestPath);
     }
 
     /**

@@ -37,6 +37,19 @@ $router->get('/big', function () {
     $chunk = str_repeat('x', 65536);
     for ($i = 0; $i < 32; ++$i) { echo $chunk; } // 2 MiB
 });
+$router->get('/chunked', function () {
+    header('Transfer-Encoding: chunked');
+    echo "hello";
+});
+$router->get('/nocontent', function () {
+    http_response_code(204);
+    echo "hello";
+});
+$router->get('/stuck', function () {
+    // a buffer that cannot be removed. cleanup must break out, not spin.
+    ob_start(null, 0, PHP_OUTPUT_HANDLER_CLEANABLE);
+    echo "stuck";
+});
 $router->get('/nested', function () {
     echo "aaa";
     ob_start();
@@ -77,7 +90,6 @@ function request(int $port, string $method, string $path): array
     ]);
     $raw = (string) curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    curl_close($ch);
     $head = substr($raw, 0, (int) strpos($raw, "\r\n\r\n") + 4);
     $body = substr($raw, (int) strpos($raw, "\r\n\r\n") + 4);
     return ['code' => $code, 'head' => $head, 'body' => ltrim($body, "\r\n")];
@@ -107,6 +119,18 @@ function allowHeader(string $head): ?string
     return (bool) preg_match('/^Allow:\s*(.+?)\r$/mi', $head, $m) ? trim($m[1]) : null;
 }
 
+/** Allow order is not significant (RFC 9110 10.2.1), so compare as a set. */
+function allowSet(string $head): ?array
+{
+    $value = allowHeader($head);
+    if ($value === null) {
+        return null;
+    }
+    $parts = array_map('trim', explode(',', $value));
+    sort($parts);
+    return $parts;
+}
+
 function contentLength(string $head): ?string
 {
     return (bool) preg_match('/^Content-Length:\s*(\d+)\r$/mi', $head, $m) ? $m[1] : null;
@@ -118,18 +142,18 @@ check('GET /users status', $r['code'], 200);
 // 405 must carry Allow (RFC 9110 15.5.6), and HEAD is implied by GET.
 $r = request($port, 'DELETE', '/users');
 check('DELETE /users status', $r['code'], 405);
-check('DELETE /users Allow header', allowHeader($r['head']), 'GET, POST, HEAD');
+check('DELETE /users Allow header', allowSet($r['head']), ['GET', 'HEAD', 'POST']);
 
 $r = request($port, 'GET', '/nope');
 check('GET /nope status', $r['code'], 404);
 
 // with the GET->HEAD fallback on, HEAD is advertised next to GET.
 $r = request($port, 'DELETE', '/togglable');
-check('Allow advertises HEAD by default', allowHeader($r['head']), 'GET, HEAD');
+check('Allow advertises HEAD by default', allowSet($r['head']), ['GET', 'HEAD']);
 
 // with it off, HEAD is not advertised, because HEAD would not be answered.
 $r = request($port, 'DELETE', '/togglable?nohead=1');
-check('Allow omits HEAD when the fallback is off', allowHeader($r['head']), 'GET');
+check('Allow omits HEAD when the fallback is off', allowSet($r['head']), ['GET']);
 
 // HEAD falls back to the GET route, keeps its headers, and sends no body.
 $r = request($port, 'HEAD', '/page');
@@ -157,6 +181,18 @@ check('a leaked handler buffer is counted once', contentLength($r['head']), '10'
 // a large body is streamed through the counting buffer, not held in memory.
 $r = request($port, 'HEAD', '/big');
 check('large body length is exact', contentLength($r['head']), (string) (2 * 1024 * 1024));
+
+// RFC 9110 8.6: a message must not carry both, so no length is invented.
+$r = request($port, 'HEAD', '/chunked');
+check('no Content-Length with Transfer-Encoding', contentLength($r['head']), null);
+
+// 204 carries no content, so no length either.
+$r = request($port, 'HEAD', '/nocontent');
+check('no Content-Length on 204', contentLength($r['head']), null);
+
+// a non-removable handler buffer must not hang the server.
+$r = request($port, 'HEAD', '/stuck');
+check('non-removable buffer still answers', $r['code'], 200);
 
 // an explicit HEAD route wins over the GET fallback.
 $r = request($port, 'HEAD', '/explicit');

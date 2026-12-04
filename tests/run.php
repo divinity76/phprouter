@@ -507,6 +507,174 @@ check('explicit HEAD route is used as-is', (function () {
     return $which;
 })(), 'head');
 
+// --- HEAD: error handlers -------------------------------------------------
+
+check('HEAD discards the 404 handler body', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/nope';
+    $router = new Phprouter();
+    $router->set404(function () {
+        echo "NOTFOUND";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [404, '']);
+
+check('HEAD discards the 405 handler body', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/submit';
+    $router = new Phprouter();
+    $router->post('/submit', function () {
+    });
+    $router->set405(function () {
+        echo "METHOD";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [405, '']);
+
+check('GET keeps the 404 handler body', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/nope';
+    $router = new Phprouter();
+    $router->set404(function () {
+        echo "NOTFOUND";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [404, 'NOTFOUND']);
+
+check('set405 receives the allowed methods', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'DELETE';
+    $_SERVER['REQUEST_URI'] = '/thing';
+    $router = new Phprouter();
+    $router->get('/thing', function () {
+    });
+    $router->post('/thing', function () {
+    });
+    $got = null;
+    $router->set405(function (array $allowed) use (&$got) {
+        $got = $allowed;
+    });
+    ob_start();
+    try {
+        $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    sort($got);
+    return $got;
+})(), ['GET', 'HEAD', 'POST']);
+
+// --- pcre failures on the 405 pass ---------------------------------------
+
+check('pcre failure on a non-matching method is 400, not 404', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = "/\xFF";
+    $router = new Phprouter();
+    // only a POST route, in utf-8 mode, so the second pass must evaluate it
+    $router->matchRawRex('POST', "\x01^/.*\x01u", function () {
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 400);
+
+check('a capture longer than the path is refused', (function () {
+    // (*UTF) on invalid utf-8 can make pcre report bytes past the subject.
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = "/\xFF";
+    $router = new Phprouter();
+    $router->matchRawRex('GET', "\x01(*UTF)^/(.*)\x01", function ($capture) {
+        echo "leaked " . strlen($capture);
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [400, '']);
+
+// --- method validation ----------------------------------------------------
+
+check('an associative methods array throws at registration', (function () {
+    try {
+        (new Phprouter())->match(['GET' => true], '/x', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    }
+})(), 'InvalidArgumentException');
+
+check('an empty method token throws at registration', (function () {
+    try {
+        (new Phprouter())->match('GET|', '/x', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    }
+})(), 'InvalidArgumentException');
+
+// --- request target forms -------------------------------------------------
+
+check('an absent REQUEST_URI is 400', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    unset($_SERVER['REQUEST_URI']);
+    $router = new Phprouter();
+    $router->get('/.*', function () {
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 400);
+
+check('a relative request target is 400', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = 'foo';
+    $router = new Phprouter();
+    $router->get('/.*', function () {
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 400);
+
 // --- 404 ------------------------------------------------------------------
 
 check('404 handler receives path and method', (function () {
