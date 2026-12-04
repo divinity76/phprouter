@@ -567,6 +567,29 @@ check('HEAD does not leak after ob_end_clean on the router buffer', (function ()
     return [$status, $body];
 })(), [200, '']);
 
+check('HEAD survives close-then-reopen of the router buffer', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/x';
+    $router = new Phprouter();
+    $router->get('/x', function () {
+        echo "PRE";
+        ob_end_clean();                        // closes the router's buffer
+        ob_start(static function ($b) {        // substitutes one at the same level
+            return $b;
+        });
+        echo "POST";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [200, '']);
+
 check('HEAD discards the 405 handler body', (function () {
     $_SERVER['REQUEST_METHOD'] = 'HEAD';
     $_SERVER['REQUEST_URI'] = '/submit';

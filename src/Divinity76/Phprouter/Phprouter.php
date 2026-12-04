@@ -411,6 +411,7 @@ class Phprouter
     {
         $level = ob_get_level();
         $length = 0;
+        $calls = 0;
         // false once anything happens that makes the measured length an
         // unreliable description of what a GET would have sent.
         $reliable = true;
@@ -419,19 +420,16 @@ class Phprouter
         // instead of into the response, so a HEAD body still cannot leak.
         ob_start();
         $safetyLevel = ob_get_level();
-        ob_start(static function (string $chunk) use (&$length): string {
+        ob_start(static function (string $chunk) use (&$length, &$calls): string {
+            ++$calls;
             $length += strlen($chunk);
             return '';
         }, 65536);
         $counterLevel = ob_get_level();
-        $counterName = ob_get_status()['name'] ?? '';
         try {
             $cb();
         } finally {
-            $status = ob_get_status();
-            $sameBuffer = ob_get_level() === $counterLevel
-                && ($status['name'] ?? '') === $counterName;
-            if (!$sameBuffer) {
+            if (ob_get_level() !== $counterLevel) {
                 // the handler closed our buffer, or left a buffer of its own
                 // open. php's treatment of a leftover buffer depends on its
                 // flags and sapi (non-flushable is discarded, a plain one is
@@ -449,8 +447,17 @@ class Phprouter
                     break;
                 }
                 if ($current === $counterLevel) {
-                    // ours: closing it runs our callback on whatever is left.
+                    // is the buffer at our level still ours? closing ours runs
+                    // our callback; closing one the handler substituted for it
+                    // does not. a handler can close ours and reopen its own at
+                    // the same level with the same status name, so counting our
+                    // own invocations is the only identity that cannot be
+                    // spoofed.
+                    $before = $calls;
                     ob_end_clean();
+                    if ($calls === $before) {
+                        $reliable = false;
+                    }
                 } elseif ($current === $safetyLevel) {
                     // discard whatever reached the safety buffer.
                     ob_end_clean();

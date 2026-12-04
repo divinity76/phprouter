@@ -45,6 +45,14 @@ $router->get('/nocontent', function () {
     http_response_code(204);
     echo "hello";
 });
+$router->get('/reopen', function () {
+    // closes the router's buffer and substitutes an identical one: the length
+    // must not be claimed, because the count is no longer a description of GET.
+    echo 'PRE';
+    ob_end_clean();
+    ob_start(function ($b) { return $b; });
+    echo 'POST';
+});
 $router->get('/cb80', function () {
     // removable but not flushable, with a transforming callback: its bytes are
     // never emitted, so a raw byte count would be a lie.
@@ -198,6 +206,10 @@ check('no Content-Length with Transfer-Encoding', contentLength($r['head']), nul
 // 204 carries no content, so no length either.
 $r = request($port, 'HEAD', '/nocontent');
 check('no Content-Length on 204', contentLength($r['head']), null);
+
+// a handler that swaps out the router's buffer makes the count unknowable.
+$r = request($port, 'HEAD', '/reopen');
+check('close-then-reopen suppresses Content-Length', contentLength($r['head']), null);
 
 // a non-flushable transforming buffer never reaches the wire, so no length.
 $r = request($port, 'HEAD', '/cb80');
