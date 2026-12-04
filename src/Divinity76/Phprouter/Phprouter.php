@@ -259,7 +259,12 @@ class Phprouter
                     continue;
                 }
                 $matches = [];
-                $result = preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL);
+                $result = preg_match(
+                    $route[self::ROUTE_INDEX_REX],
+                    $requestPath,
+                    $matches,
+                    PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE
+                );
                 if ($result === false) {
                     // pcre refused to evaluate the route. invalid utf-8 in the
                     // path is the client's fault; the limit errors are ours.
@@ -273,22 +278,23 @@ class Phprouter
                 if ($result !== 1) {
                     continue;
                 }
-                if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
+                if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0][0] !== $requestPath) {
                     // the route matched only part of the path. a route with an
                     // unbalanced ")" can close the anchor wrapper early. either
                     // way, an anchored route must cover the whole path.
                     continue;
                 }
-                if (!self::capturesFitSubject($matches, $requestPath)) {
-                    // pcre handed back bytes that cannot have come from the
-                    // request. this happens with (*UTF) on invalid utf-8, where
-                    // an unanchored route can report a capture longer than the
-                    // subject, reading past it. never dispatch such a match.
+                if (!self::matchIsSound($matches, $requestPath)) {
+                    // pcre reported bytes that do not exist in the path. this
+                    // happens with (*UTF) on invalid utf-8: an unanchored route
+                    // can report a match or capture running past the subject,
+                    // and those bytes come from process memory. never dispatch
+                    // such a match.
                     http_response_code(400);
                     return 400;
                 }
                 http_response_code(200);
-                $args = self::buildArguments($matches);
+                $args = self::buildArguments(self::captureValues($matches));
                 $cb = $route[self::ROUTE_INDEX_CALLBACK];
                 if ($isHead) {
                     // run the handler for its headers and side effects, but do
@@ -338,21 +344,50 @@ class Phprouter
     }
 
     /**
-     * does every capture fit inside the subject it came from?
+     * is every reported match and capture actually a slice of the subject?
      *
-     * a capture can never be longer than the text it was taken from, so a
-     * longer one means pcre reported bytes it never read. refusing is cheaper
-     * and safer than reasoning about which patterns trigger it.
+     * expects PREG_OFFSET_CAPTURE, so each entry is [string|null, int offset].
+     * a match has to start inside the subject and end inside it, and the bytes
+     * it reports have to be the bytes that are there. a match that starts late
+     * (a K route, say) can be short and still run past the end, so checking
+     * length alone is not enough.
+     *
+     * the trigger is (*UTF) on invalid utf-8, where pcre can report bytes it
+     * never read; those bytes come from process memory.
      */
-    private static function capturesFitSubject(array $matches, string $subject): bool
+    private static function matchIsSound(array $matches, string $subject): bool
     {
-        $max = strlen($subject);
-        foreach ($matches as $value) {
-            if (is_string($value) && strlen($value) > $max) {
+        $subjectLength = strlen($subject);
+        foreach ($matches as $match) {
+            $value = $match[0] ?? null;
+            if ($value === null) {
+                continue; // group did not participate
+            }
+            $offset = (int) ($match[1] ?? -1);
+            $length = strlen($value);
+            if ($offset < 0 || $offset + $length > $subjectLength) {
+                return false;
+            }
+            if ($length > 0 && substr_compare($subject, $value, $offset, $length) !== 0) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * strip PREG_OFFSET_CAPTURE offsets, keeping keys.
+     *
+     * @param array $matches
+     * @return array
+     */
+    private static function captureValues(array $matches): array
+    {
+        $values = [];
+        foreach ($matches as $key => $match) {
+            $values[$key] = $match[0];
+        }
+        return $values;
     }
 
     /**
@@ -502,17 +537,22 @@ class Phprouter
     private function routeMatchesPath(array $route, string $requestPath): bool|int
     {
         $matches = [];
-        $result = preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL);
+        $result = preg_match(
+            $route[self::ROUTE_INDEX_REX],
+            $requestPath,
+            $matches,
+            PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE
+        );
         if ($result === false) {
             return preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
         }
         if ($result !== 1) {
             return false;
         }
-        if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
+        if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0][0] !== $requestPath) {
             return false;
         }
-        return self::capturesFitSubject($matches, $requestPath);
+        return self::matchIsSound($matches, $requestPath) ? true : 400;
     }
 
     /**

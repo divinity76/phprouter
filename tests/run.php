@@ -623,6 +623,25 @@ check('a capture longer than the path is refused', (function () {
     return [$status, $body];
 })(), [400, '']);
 
+check('an over-long capture at a late offset is refused', (function () {
+    // the match starts at offset > 0 via \K, so the capture is short in
+    // absolute terms but still runs past the end of the path.
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/' . str_repeat('A', 100) . "\xFF";
+    $router = new Phprouter();
+    $leaked = null;
+    $router->matchRawRex('GET', "\x01(*UTF)/A{100}\K(.*)\x01", function ($capture) use (&$leaked) {
+        $leaked = bin2hex($capture);
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return [$status, $leaked];
+})(), [400, null]);
+
 // --- method validation ----------------------------------------------------
 
 check('an associative methods array throws at registration', (function () {

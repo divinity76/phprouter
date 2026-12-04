@@ -182,6 +182,8 @@ same route are discarded. php cannot unpack the mixed result anyway, since
   the path no longer matches.
 - a route with a broken regex throws `InvalidArgumentException` at
   registration instead of silently 404ing on every request.
+- a match that reports bytes outside the request path (a `(*UTF)` route on
+  invalid utf-8 can do this) is refused with 400 instead of being dispatched.
 - if pcre fails on a request, the response is 500 (or 400 for invalid utf-8)
   rather than 404, and the request does not fall through to a broader route.
 - an empty request target, an absent one, a target that is not origin-form or
