@@ -23,7 +23,13 @@ $router->post('/users', function () { echo "created"; });
 $router->get('/page', function () { header('X-From-Route: yes'); echo "page body"; });
 $router->match('HEAD', '/explicit', function () { header('X-Head-Route: yes'); });
 $router->get('/explicit', function () { echo "should not be used"; });
+$router->get('/togglable', function () { echo "list"; });
 $router->set404(function () { echo "not found"; });
+// ?nohead=1 turns the automatic HEAD fallback off for this instance, so the
+// Allow header can be observed both ways against the same route.
+if (($_GET['nohead'] ?? '') === '1') {
+    $router->headFallsBackToGet = false;
+}
 $router->run();
 PHP);
 
@@ -76,20 +82,29 @@ function check(string $label, $actual, $expected): void
     }
 }
 
+function allowHeader(string $head): ?string
+{
+    return (bool) preg_match('/^Allow:\s*(.+?)\r$/mi', $head, $m) ? trim($m[1]) : null;
+}
+
 $r = request($port, 'GET', '/users');
 check('GET /users status', $r['code'], 200);
 
 // 405 must carry Allow (RFC 9110 15.5.6), and HEAD is implied by GET.
 $r = request($port, 'DELETE', '/users');
 check('DELETE /users status', $r['code'], 405);
-check(
-    'DELETE /users Allow header',
-    (bool) preg_match('/^Allow:\s*(.+?)\r$/mi', $r['head'], $m) ? trim($m[1]) : null,
-    'GET, POST, HEAD'
-);
+check('DELETE /users Allow header', allowHeader($r['head']), 'GET, POST, HEAD');
 
 $r = request($port, 'GET', '/nope');
 check('GET /nope status', $r['code'], 404);
+
+// with the GET->HEAD fallback on, HEAD is advertised next to GET.
+$r = request($port, 'DELETE', '/togglable');
+check('Allow advertises HEAD by default', allowHeader($r['head']), 'GET, HEAD');
+
+// with it off, HEAD is not advertised, because HEAD would not be answered.
+$r = request($port, 'DELETE', '/togglable?nohead=1');
+check('Allow omits HEAD when the fallback is off', allowHeader($r['head']), 'GET');
 
 // HEAD falls back to the GET route, keeps its headers, and sends no body.
 $r = request($port, 'HEAD', '/page');

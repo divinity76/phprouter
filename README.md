@@ -125,7 +125,16 @@ $router->set405(function (array $allowed) { /* ... */ });
 
 `HEAD` is served by an explicit `HEAD` route if one exists, and by the `GET`
 route otherwise, with the response body discarded so the headers are preserved.
-because of that, `Allow` always lists `GET` and `HEAD` together.
+because of that, `Allow` lists `HEAD` wherever it lists `GET`.
+
+if a `GET` handler must not run for a `HEAD` request (side effects, an
+expensive render, an audit log), turn the fallback off:
+
+```
+$router->headFallsBackToGet = false;
+```
+
+`HEAD` then has to be registered explicitly, and `Allow` stops advertising it.
 
 `OPTIONS` is not answered by the router; it falls through to whatever the
 application does with it.

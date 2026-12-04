@@ -27,6 +27,14 @@ class Phprouter
 
     private $not_allowed_cb = null;
 
+    /**
+     * when true (the default) a HEAD request is answered by an explicit HEAD
+     * route if one exists, and by the GET route otherwise with the body
+     * discarded. set false to require an explicit HEAD route: GET routes then
+     * do not answer HEAD, and HEAD is not advertised in Allow.
+     */
+    public bool $headFallsBackToGet = true;
+
     public function get(string $rex, callable $cb): void
     {
         $this->match([
@@ -124,7 +132,7 @@ class Phprouter
      */
     private function trigger405(array $allowed): void
     {
-        $allowed = self::impliedMethods($allowed);
+        $allowed = $this->impliedMethods($allowed);
         http_response_code(405);
         header('Allow: ' . implode(', ', $allowed));
         if ($this->not_allowed_cb !== null) {
@@ -141,9 +149,11 @@ class Phprouter
      * @param array $methods
      * @return string[] de-duplicated, order preserved
      */
-    private static function impliedMethods(array $methods): array
+    private function impliedMethods(array $methods): array
     {
-        if (in_array('GET', $methods, true)) {
+        // only advertise HEAD when a HEAD request would actually be answered:
+        // with the fallback off, GET routes do not imply HEAD.
+        if ($this->headFallsBackToGet && in_array('GET', $methods, true)) {
             $methods[] = 'HEAD';
         }
         return array_values(array_unique($methods));
@@ -219,8 +229,10 @@ class Phprouter
         // request is served by a HEAD route when one exists and by the GET
         // route otherwise. the methods are tried in that order rather than in
         // registration order, so an explicit HEAD route always wins.
+        // $headFallsBackToGet turns the GET fallback off, for handlers whose
+        // side effects must not run for a HEAD request.
         $methodsToTry = [$requestMethod];
-        if ($requestMethod === 'HEAD') {
+        if ($requestMethod === 'HEAD' && $this->headFallsBackToGet) {
             $methodsToTry[] = 'GET';
         }
         $isHead = $requestMethod === 'HEAD';
@@ -255,12 +267,7 @@ class Phprouter
                 if ($isHead) {
                     // run the handler for its headers and side effects, but do
                     // not let it write a body.
-                    ob_start();
-                    try {
-                        ($route[self::ROUTE_INDEX_CALLBACK])(...$args);
-                    } finally {
-                        ob_end_clean();
-                    }
+                    self::callDiscardingOutput($route[self::ROUTE_INDEX_CALLBACK], $args);
                 } else {
                     ($route[self::ROUTE_INDEX_CALLBACK])(...$args);
                 }
@@ -277,6 +284,29 @@ class Phprouter
         }
         $this->trigger404($requestPath, $requestMethod);
         return 404;
+    }
+
+    /**
+     * call a handler and throw its output away, for HEAD.
+     *
+     * the buffer level is restored to whatever it was before the call rather
+     * than closed once: a handler that opens a buffer of its own and does not
+     * close it would otherwise leave the level raised, swallowing output for
+     * the rest of the request.
+     *
+     * @param array $args
+     */
+    private static function callDiscardingOutput(callable $cb, array $args): void
+    {
+        $level = ob_get_level();
+        ob_start();
+        try {
+            $cb(...$args);
+        } finally {
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
+        }
     }
 
     /**

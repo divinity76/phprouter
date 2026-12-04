@@ -413,6 +413,28 @@ check('HEAD still runs the handler for its headers', (function () {
     return $ran;
 })(), true);
 
+check('HEAD restores the buffer level after a handler leaks one', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/page';
+    $router = new Phprouter();
+    $router->get('/page', function () {
+        ob_start();
+        echo "opened a buffer and never closed it";
+    });
+    $before = ob_get_level();
+    ob_start(); // the test's own buffer
+    try {
+        $status = $router->run();
+        // run() must leave exactly the test's buffer, not the handler's.
+        $after = ob_get_level() - $before;
+    } finally {
+        while (ob_get_level() > $before) {
+            ob_end_clean();
+        }
+    }
+    return [$status, $after];
+})(), [200, 1]);
+
 check('HEAD on a GET-less path is 405, not 404', (function () {
     $_SERVER['REQUEST_METHOD'] = 'HEAD';
     $_SERVER['REQUEST_URI'] = '/submit';
@@ -426,6 +448,44 @@ check('HEAD on a GET-less path is 405, not 404', (function () {
         ob_end_clean();
     }
 })(), 405);
+
+check('HEAD fallback can be switched off', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/page';
+    $router = new Phprouter();
+    $router->headFallsBackToGet = false;
+    $ran = false;
+    $router->get('/page', function () use (&$ran) {
+        $ran = true;
+        echo "body";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return [$status, $ran];
+})(), [405, false]);
+
+check('with the fallback off an explicit HEAD route still works', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/page';
+    $router = new Phprouter();
+    $router->headFallsBackToGet = false;
+    $ran = false;
+    $router->match('HEAD', '/page', function () use (&$ran) {
+        $ran = true;
+        echo "discarded";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return [$status, $ran];
+})(), [200, true]);
 
 check('explicit HEAD route is used as-is', (function () {
     $_SERVER['REQUEST_METHOD'] = 'HEAD';
