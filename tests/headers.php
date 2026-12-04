@@ -45,6 +45,13 @@ $router->get('/nocontent', function () {
     http_response_code(204);
     echo "hello";
 });
+$router->get('/cb80', function () {
+    // removable but not flushable, with a transforming callback: its bytes are
+    // never emitted, so a raw byte count would be a lie.
+    ob_start(function ($b) { return $b . $b; }, 0,
+        PHP_OUTPUT_HANDLER_REMOVABLE | PHP_OUTPUT_HANDLER_CLEANABLE);
+    echo 'abc';
+});
 $router->get('/stuck', function () {
     // a buffer that cannot be removed. cleanup must break out, not spin.
     ob_start(null, 0, PHP_OUTPUT_HANDLER_CLEANABLE);
@@ -175,10 +182,10 @@ check('handler-set Content-Length is kept', contentLength($r['head']), '999');
 $r = request($port, 'HEAD', '/nested');
 check('nested buffers are measured', contentLength($r['head']), '9');
 
-// a buffer the handler opens and never closes is still counted, and must not
-// be counted twice.
+// a buffer the handler opens and never closes makes the length unknowable, so
+// no Content-Length is claimed rather than a wrong one.
 $r = request($port, 'HEAD', '/leaked');
-check('a leaked handler buffer is counted once', contentLength($r['head']), '10');
+check('a leaked handler buffer suppresses Content-Length', contentLength($r['head']), null);
 
 // a large body is streamed through the counting buffer, not held in memory.
 $r = request($port, 'HEAD', '/big');
@@ -191,6 +198,10 @@ check('no Content-Length with Transfer-Encoding', contentLength($r['head']), nul
 // 204 carries no content, so no length either.
 $r = request($port, 'HEAD', '/nocontent');
 check('no Content-Length on 204', contentLength($r['head']), null);
+
+// a non-flushable transforming buffer never reaches the wire, so no length.
+$r = request($port, 'HEAD', '/cb80');
+check('non-flushable transforming buffer suppresses Content-Length', contentLength($r['head']), null);
 
 // a non-removable handler buffer must not hang the server.
 $r = request($port, 'HEAD', '/stuck');

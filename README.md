@@ -131,8 +131,10 @@ a `Content-Length` the handler sets itself is kept.
 
 `Content-Length` is only added when it would be true: not when the handler set
 `Transfer-Encoding` or `Content-Encoding`, not on a 1xx, 204, 205 or 304
-response, and not when an outer output buffer or `zlib.output_compression`
-transforms the bytes after they are measured.
+response, not when an outer output buffer or `zlib.output_compression`
+transforms the bytes after they are measured, and not when the handler leaves
+an output buffer of its own open, since php`s treatment of that depends on the
+buffer flags and the sapi.
 
 by default `Allow` lists `HEAD` wherever it lists `GET`. if a `GET` handler
 must not run for a `HEAD` request (side effects, an expensive render, an audit

@@ -411,6 +411,9 @@ class Phprouter
     {
         $level = ob_get_level();
         $length = 0;
+        // false once anything happens that makes the measured length an
+        // unreliable description of what a GET would have sent.
+        $reliable = true;
         ob_start(static function (string $chunk) use (&$length): string {
             $length += strlen($chunk);
             return '';
@@ -418,12 +421,20 @@ class Phprouter
         try {
             $cb();
         } finally {
+            if (ob_get_level() > $level + 1) {
+                // the handler left a buffer of its own open. php's treatment of
+                // that at request end depends on its flags and sapi (a
+                // non-flushable buffer is discarded, a plain one is emitted
+                // raw), so there is no honest length to report.
+                $reliable = false;
+            }
             while (ob_get_level() > $level) {
                 $status = ob_get_status();
                 $flags = (int) ($status['flags'] ?? 0);
                 if (($flags & PHP_OUTPUT_HANDLER_REMOVABLE) === 0) {
                     // this buffer cannot be closed. calling ob_end_clean()
                     // anyway returns false forever and spins the request.
+                    $reliable = false;
                     break;
                 }
                 if (ob_get_level() === $level + 1) {
@@ -431,17 +442,18 @@ class Phprouter
                     ob_end_clean();
                 } elseif (($flags & PHP_OUTPUT_HANDLER_FLUSHABLE) !== 0) {
                     // the handler's own buffer: flush it into ours so its
-                    // output callbacks run and the bytes are counted as GET
-                    // would have produced them.
+                    // output callbacks run.
                     ob_end_flush();
                 } else {
-                    // not flushable: count what is there and drop it.
-                    $length += (int) ob_get_length();
+                    // not flushable, so its bytes would never reach the client.
+                    $reliable = false;
                     ob_end_clean();
                 }
             }
         }
-        self::setContentLength($length);
+        if ($reliable) {
+            self::setContentLength($length);
+        }
     }
 
     /**
