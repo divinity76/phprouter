@@ -129,6 +129,10 @@ route otherwise. the handler runs, its output is measured into
 sent and the body is empty. the 404 and 405 handlers are treated the same way.
 a `Content-Length` the handler sets itself is kept.
 
+for that to work, a handler must not close output buffers it did not open. the
+router notices when it happens (and never lets the body through), but it cannot
+then know what `GET` would have sent, so no `Content-Length` is claimed.
+
 `Content-Length` is only added when it would be true: not when the handler set
 `Transfer-Encoding` or `Content-Encoding`, not on a 1xx, 204, 205 or 304
 response, not when an outer output buffer or `zlib.output_compression`
