@@ -527,6 +527,46 @@ check('HEAD discards the 404 handler body', (function () {
     return [$status, $body];
 })(), [404, '']);
 
+check('HEAD does not leak output after the handler closes its buffer', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/x';
+    $router = new Phprouter();
+    $router->get('/x', function () {
+        echo "PRE";
+        ob_end_flush(); // closes the router's own buffer
+        echo "POST";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [200, '']);
+
+check('HEAD does not leak after ob_end_clean on the router buffer', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/x';
+    $router = new Phprouter();
+    $router->get('/x', function () {
+        echo "PRE";
+        ob_end_clean();
+        echo "POST";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [200, '']);
+
 check('HEAD discards the 405 handler body', (function () {
     $_SERVER['REQUEST_METHOD'] = 'HEAD';
     $_SERVER['REQUEST_URI'] = '/submit';

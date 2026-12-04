@@ -414,21 +414,32 @@ class Phprouter
         // false once anything happens that makes the measured length an
         // unreliable description of what a GET would have sent.
         $reliable = true;
+        // a plain buffer underneath the counting one. a handler that closes the
+        // counting buffer (a bug, but one that happens) then writes into this
+        // instead of into the response, so a HEAD body still cannot leak.
+        ob_start();
+        $safetyLevel = ob_get_level();
         ob_start(static function (string $chunk) use (&$length): string {
             $length += strlen($chunk);
             return '';
         }, 65536);
+        $counterLevel = ob_get_level();
+        $counterName = ob_get_status()['name'] ?? '';
         try {
             $cb();
         } finally {
-            if (ob_get_level() > $level + 1) {
-                // the handler left a buffer of its own open. php's treatment of
-                // that at request end depends on its flags and sapi (a
-                // non-flushable buffer is discarded, a plain one is emitted
-                // raw), so there is no honest length to report.
+            $status = ob_get_status();
+            $sameBuffer = ob_get_level() === $counterLevel
+                && ($status['name'] ?? '') === $counterName;
+            if (!$sameBuffer) {
+                // the handler closed our buffer, or left a buffer of its own
+                // open. php's treatment of a leftover buffer depends on its
+                // flags and sapi (non-flushable is discarded, a plain one is
+                // emitted raw), so there is no honest length to report.
                 $reliable = false;
             }
             while (ob_get_level() > $level) {
+                $current = ob_get_level();
                 $status = ob_get_status();
                 $flags = (int) ($status['flags'] ?? 0);
                 if (($flags & PHP_OUTPUT_HANDLER_REMOVABLE) === 0) {
@@ -437,17 +448,20 @@ class Phprouter
                     $reliable = false;
                     break;
                 }
-                if (ob_get_level() === $level + 1) {
+                if ($current === $counterLevel) {
                     // ours: closing it runs our callback on whatever is left.
                     ob_end_clean();
-                } elseif (($flags & PHP_OUTPUT_HANDLER_FLUSHABLE) !== 0) {
-                    // the handler's own buffer: flush it into ours so its
-                    // output callbacks run.
-                    ob_end_flush();
-                } else {
-                    // not flushable, so its bytes would never reach the client.
-                    $reliable = false;
+                } elseif ($current === $safetyLevel) {
+                    // discard whatever reached the safety buffer.
                     ob_end_clean();
+                } else {
+                    // a buffer the handler opened itself.
+                    $reliable = false;
+                    if (($flags & PHP_OUTPUT_HANDLER_FLUSHABLE) !== 0) {
+                        ob_end_flush(); // into ours or the safety buffer
+                    } else {
+                        ob_end_clean();
+                    }
                 }
             }
         }
