@@ -287,7 +287,17 @@ class Phprouter
     }
 
     /**
-     * call a handler and throw its output away, for HEAD.
+     * call a handler, throw its output away, and report its length as
+     * Content-Length, for HEAD.
+     *
+     * RFC 9110 9.3.2 says a HEAD response should carry the header fields the
+     * GET response would have, and Content-Length is the one that matters: it
+     * is how a client sizes a download without fetching it. the body is
+     * produced and measured here, then discarded.
+     *
+     * a Content-Length the handler set itself is left alone, since it knows
+     * more than we do (streaming, compression, a body it deliberately did not
+     * produce).
      *
      * the buffer level is restored to whatever it was before the call rather
      * than closed once: a handler that opens a buffer of its own and does not
@@ -299,14 +309,39 @@ class Phprouter
     private static function callDiscardingOutput(callable $cb, array $args): void
     {
         $level = ob_get_level();
+        $chunks = [];
         ob_start();
         try {
             $cb(...$args);
+            // close every nested buffer, keeping what each one produced.
+            while (ob_get_level() > $level) {
+                $chunks[] = (string) ob_get_clean();
+            }
         } finally {
             while (ob_get_level() > $level) {
                 ob_end_clean();
             }
         }
+        // nested buffers come off the stack innermost-first.
+        $body = implode('', array_reverse($chunks));
+        if ($body !== '' && !headers_sent() && !self::hasHeader('Content-Length')) {
+            header('Content-Length: ' . strlen($body));
+        }
+    }
+
+    /**
+     * has a response header already been set? checked because a handler is
+     * allowed to set Content-Length itself, and we must not overwrite it.
+     */
+    private static function hasHeader(string $name): bool
+    {
+        $prefix = strtolower($name) . ':';
+        foreach (headers_list() as $header) {
+            if (str_starts_with(strtolower($header), $prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

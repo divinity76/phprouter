@@ -24,6 +24,17 @@ $router->get('/page', function () { header('X-From-Route: yes'); echo "page body
 $router->match('HEAD', '/explicit', function () { header('X-Head-Route: yes'); });
 $router->get('/explicit', function () { echo "should not be used"; });
 $router->get('/togglable', function () { echo "list"; });
+$router->get('/sized', function () {
+    header('Content-Length: 999');
+    echo "short";
+});
+$router->get('/nested', function () {
+    echo "aaa";
+    ob_start();
+    echo "bbbb";
+    $inner = ob_get_clean();
+    echo $inner . "cc";
+});
 $router->set404(function () { echo "not found"; });
 // ?nohead=1 turns the automatic HEAD fallback off for this instance, so the
 // Allow header can be observed both ways against the same route.
@@ -87,6 +98,11 @@ function allowHeader(string $head): ?string
     return (bool) preg_match('/^Allow:\s*(.+?)\r$/mi', $head, $m) ? trim($m[1]) : null;
 }
 
+function contentLength(string $head): ?string
+{
+    return (bool) preg_match('/^Content-Length:\s*(\d+)\r$/mi', $head, $m) ? $m[1] : null;
+}
+
 $r = request($port, 'GET', '/users');
 check('GET /users status', $r['code'], 200);
 
@@ -111,6 +127,18 @@ $r = request($port, 'HEAD', '/page');
 check('HEAD /page status', $r['code'], 200);
 check('HEAD /page keeps the GET route headers', (bool) preg_match('/^X-From-Route:\s*yes\r$/mi', $r['head']), true);
 check('HEAD /page sends no body', $r['body'], '');
+
+// HEAD must advertise the length GET would have sent (RFC 9110 9.3.2).
+$r = request($port, 'HEAD', '/page');
+check('HEAD /page reports Content-Length', contentLength($r['head']), '9'); // "page body"
+
+// a handler that sets Content-Length itself is not overruled.
+$r = request($port, 'HEAD', '/sized');
+check('handler-set Content-Length is kept', contentLength($r['head']), '999');
+
+// nested buffers still sum to the full body length.
+$r = request($port, 'HEAD', '/nested');
+check('nested buffers are measured', contentLength($r['head']), '9');
 
 // an explicit HEAD route wins over the GET fallback.
 $r = request($port, 'HEAD', '/explicit');

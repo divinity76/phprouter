@@ -124,7 +124,9 @@ $router->set405(function (array $allowed) { /* ... */ });
 ```
 
 `HEAD` is served by an explicit `HEAD` route if one exists, and by the `GET`
-route otherwise, with the response body discarded so the headers are preserved.
+route otherwise. the handler runs, its output is measured into
+`Content-Length` and then discarded, so the headers are what `GET` would have
+sent and the body is empty. a `Content-Length` the handler sets itself is kept.
 because of that, `Allow` lists `HEAD` wherever it lists `GET`.
 
 if a `GET` handler must not run for a `HEAD` request (side effects, an
