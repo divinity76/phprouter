@@ -25,6 +25,8 @@ class Phprouter
 
     private $not_found_cb = null;
 
+    private $not_allowed_cb = null;
+
     public function get(string $rex, callable $cb): void
     {
         $this->match([
@@ -95,12 +97,56 @@ class Phprouter
         $this->not_found_cb = $cb;
     }
 
+    /**
+     * optional handler for a 405. it receives the allowed methods, so the
+     * application can render its own page; the Allow header and status are
+     * already set when it runs.
+     */
+    public function set405(callable $cb): void
+    {
+        $this->not_allowed_cb = $cb;
+    }
+
     public function trigger404(...$args): void
     {
         http_response_code(404);
         if ($this->not_found_cb !== null) {
             ($this->not_found_cb)(...$args);
         }
+    }
+
+    /**
+     * respond 405: the path exists, but not for this method.
+     *
+     * RFC 9110 15.5.6 requires an Allow header listing what the resource does
+     * support. GET and HEAD imply each other, since HEAD is GET without the
+     * body (9.3.2), so both are advertised together.
+     */
+    private function trigger405(array $allowed): void
+    {
+        $allowed = self::impliedMethods($allowed);
+        http_response_code(405);
+        header('Allow: ' . implode(', ', $allowed));
+        if ($this->not_allowed_cb !== null) {
+            ($this->not_allowed_cb)($allowed);
+        }
+    }
+
+    /**
+     * a route registered for GET also answers HEAD, since HEAD is GET without
+     * the body, so HEAD is advertised wherever GET is. the reverse does not
+     * hold: a route registered only for HEAD is not advertised as accepting
+     * GET, because it would not.
+     *
+     * @param array $methods
+     * @return string[] de-duplicated, order preserved
+     */
+    private static function impliedMethods(array $methods): array
+    {
+        if (in_array('GET', $methods, true)) {
+            $methods[] = 'HEAD';
+        }
+        return array_values(array_unique($methods));
     }
 
     /**
@@ -150,10 +196,10 @@ class Phprouter
 
     /**
      * dispatch the request and return the status the router decided on:
-     * 200 when a route matched, 404 when the 404 handler ran, 400 for an
-     * unusable request (empty target, missing method, target that could not be
-     * parsed, or a path a `u`-mode route could not decode), 500 when pcre
-     * failed.
+     * 200 when a route matched, 404 when the 404 handler ran, 405 when the
+     * path exists but not for this method, 400 for an unusable request (empty
+     * target, missing method, target that could not be parsed, or a path a
+     * `u`-mode route could not decode), 500 when pcre failed.
      *
      * on a match the router sets 200 before invoking the handler, so a status
      * set before run() is overwritten; the handler can set its own afterwards.
@@ -169,37 +215,97 @@ class Phprouter
             http_response_code(400);
             return 400;
         }
-        $matches = [];
-        foreach ($this->routes as $route) {
-            if (!in_array($requestMethod, $route[self::ROUTE_INDEX_METHODS], true)) {
-                continue;
+        // HEAD is GET without the response body (RFC 9110 9.3.2), so a HEAD
+        // request is served by a HEAD route when one exists and by the GET
+        // route otherwise. the methods are tried in that order rather than in
+        // registration order, so an explicit HEAD route always wins.
+        $methodsToTry = [$requestMethod];
+        if ($requestMethod === 'HEAD') {
+            $methodsToTry[] = 'GET';
+        }
+        $isHead = $requestMethod === 'HEAD';
+        foreach ($methodsToTry as $tryMethod) {
+            $matches = [];
+            foreach ($this->routes as $route) {
+                if (!in_array($tryMethod, $route[self::ROUTE_INDEX_METHODS], true)) {
+                    continue;
+                }
+                $result = preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL);
+                if ($result === false) {
+                    // pcre refused to evaluate the route. invalid utf-8 in the
+                    // path is the client's fault; the limit errors are ours.
+                    // either way this is not a 404: we do not know whether the
+                    // route would have matched, and it must not fall through to
+                    // a broader route.
+                    $status = preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
+                    http_response_code($status);
+                    return $status;
+                }
+                if ($result !== 1) {
+                    continue;
+                }
+                if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
+                    // the route matched only part of the path. a route with an
+                    // unbalanced ")" can close the anchor wrapper early. either
+                    // way, an anchored route must cover the whole path.
+                    continue;
+                }
+                http_response_code(200);
+                $args = self::buildArguments($matches);
+                if ($isHead) {
+                    // run the handler for its headers and side effects, but do
+                    // not let it write a body.
+                    ob_start();
+                    try {
+                        ($route[self::ROUTE_INDEX_CALLBACK])(...$args);
+                    } finally {
+                        ob_end_clean();
+                    }
+                } else {
+                    ($route[self::ROUTE_INDEX_CALLBACK])(...$args);
+                }
+                return 200;
             }
-            $result = preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL);
-            if ($result === false) {
-                // pcre refused to evaluate the route. invalid utf-8 in the
-                // path is the client's fault; the limit errors are ours.
-                // either way this is not a 404: we do not know whether the
-                // route would have matched, and it must not fall through to a
-                // broader route.
-                $status = preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
-                http_response_code($status);
-                return $status;
-            }
-            if ($result !== 1) {
-                continue;
-            }
-            if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
-                // the route matched only part of the path. a route with an
-                // unbalanced ")" can close the anchor wrapper early. either
-                // way, an anchored route must cover the whole path.
-                continue;
-            }
-            http_response_code(200);
-            ($route[self::ROUTE_INDEX_CALLBACK])(...self::buildArguments($matches));
-            return 200;
+        }
+        // nothing matched under this method. work out whether the path exists
+        // under other methods, which is a 405 rather than a 404. this second
+        // pass costs nothing on the normal path.
+        $allowed = $this->allowedMethods($requestPath);
+        if ($allowed !== []) {
+            $this->trigger405($allowed);
+            return 405;
         }
         $this->trigger404($requestPath, $requestMethod);
         return 404;
+    }
+
+    /**
+     * every method any route allows for this path, across all matching routes.
+     *
+     * @return string[]
+     */
+    private function allowedMethods(string $requestPath): array
+    {
+        $allowed = [];
+        foreach ($this->routes as $route) {
+            if ($this->routeMatchesPath($route, $requestPath)) {
+                array_push($allowed, ...$route[self::ROUTE_INDEX_METHODS]);
+            }
+        }
+        return array_values(array_unique($allowed));
+    }
+
+    /**
+     * does this route's pattern cover the path, ignoring method? used only to
+     * work out whether a method mismatch is a 405 rather than a 404.
+     */
+    private function routeMatchesPath(array $route, string $requestPath): bool
+    {
+        $matches = [];
+        if (preg_match($route[self::ROUTE_INDEX_REX], $requestPath, $matches, PREG_UNMATCHED_AS_NULL) !== 1) {
+            return false;
+        }
+        return !$route[self::ROUTE_INDEX_ANCHORED] || $matches[0] === $requestPath;
     }
 
     /**

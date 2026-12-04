@@ -18,3 +18,4 @@ jobs:
           php-version: ${{ matrix.php }}
           coverage: none
       - run: php tests/run.php
+      - run: php tests/headers.php

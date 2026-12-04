@@ -88,12 +88,16 @@ expected to take over. note that a limit failure produces no php warning of its
 own.
 
 `run()` returns the status it decided on: `200` when a route matched, `404`
-when the 404 handler ran, `400` for an unusable request (empty target, missing
-method, unparseable target, or a path a `u`-mode route could not decode), `500`
-when pcre failed. so if you want to handle the error cases yourself:
+when the 404 handler ran, `405` when the path exists but not for this method,
+`400` for an unusable request (empty target, missing method, unparseable
+target, or a path a `u`-mode route could not decode), `500` when pcre failed.
+so if you want to handle the error cases yourself:
 
 ```
 $status = $router->run();
+if ($status === 405) {
+    // the Allow header is already set
+}
 if ($status === 400 || $status === 500) {
     // your own error page
 }
@@ -101,6 +105,30 @@ if ($status === 400 || $status === 500) {
 
 that is the router's decision, not necessarily the final response code: a
 handler is free to set something else after a match.
+
+# 404 and 405
+
+a request whose path matches no route is a 404. the 404 handler is optional and
+receives the path and the method:
+
+```
+$router->set404(function (string $path, string $method) { /* ... */ });
+```
+
+a request whose path matches a route but whose method does not is a 405, with
+an `Allow` header listing the methods that path does answer, as RFC 9110
+requires. the 405 handler is optional and receives the allowed methods:
+
+```
+$router->set405(function (array $allowed) { /* ... */ });
+```
+
+`HEAD` is served by an explicit `HEAD` route if one exists, and by the `GET`
+route otherwise, with the response body discarded so the headers are preserved.
+because of that, `Allow` always lists `GET` and `HEAD` together.
+
+`OPTIONS` is not answered by the router; it falls through to whatever the
+application does with it.
 
 capture groups are passed to the handler as arguments:
 
@@ -137,6 +165,10 @@ same route are discarded. php cannot unpack the mixed result anyway, since
 - if pcre fails on a request, the response is 500 (or 400 for invalid utf-8)
   rather than 404, and the request does not fall through to a broader route.
 - an empty request target or a missing request method is now 400, not 404.
+- a request whose path matches but whose method does not is now `405` with an
+  `Allow` header, instead of `404`.
+- `HEAD` is answered by the `GET` route, with the body discarded.
 - `run()` now returns the status it decided on instead of `void`.
-- the 404 handler receives `(string $path, string $method)`.
+- the 404 handler receives `(string $path, string $method)`; add
+  `set405()` if you want to render 405s yourself.
 - php 8.2 is required.

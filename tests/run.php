@@ -49,15 +49,27 @@ function request(string $method, string $uri, callable $register): array
         ob_end_clean();
     }
     $result['status'] = $status;
+    // "hit" is the handler outcome; the status is asserted separately, so 405
+    // (no handler) is not conflated with 404 (404 handler ran).
     $result['hit'] = $status === 200 ? true : ($result['hit'] === '404' ? '404' : false);
     return $result;
 }
 
+/**
+ * @param bool|string $hit true when a route handler ran, '404' when the 404
+ *                         handler ran, false when neither did.
+ */
 function expect(string $label, string $method, string $uri, callable $register, bool|string $hit, array $args, int $status): void
 {
     $r = request($method, $uri, $register);
+    $expectedHit = $hit;
+    if ($hit === false) {
+        // false means "no route handler"; the 404 handler is only expected to
+        // have run when the status is 404.
+        $expectedHit = $status === 404 ? '404' : false;
+    }
     check($label, $r, [
-        'hit' => $hit === false ? '404' : $hit,
+        'hit' => $expectedHit,
         'args' => $args,
         'status' => $status
     ]);
@@ -312,15 +324,128 @@ expect('mixed captures forward the named ones', 'GET', '/user/42/bob', function 
 
 // --- methods --------------------------------------------------------------
 
-expect('method mismatch is 404', 'POST', '/test', function ($r) {
+// --- 405 vs 404 -----------------------------------------------------------
+
+expect('method mismatch on an existing path is 405', 'POST', '/test', function ($r) {
+    $r->get('/test', function () {
+    });
+}, false, [], 405);
+
+expect('unknown path is still 404', 'POST', '/nope', function ($r) {
     $r->get('/test', function () {
     });
 }, false, [], 404);
+
+check('allowed methods are collected across routes', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'DELETE';
+    $_SERVER['REQUEST_URI'] = '/thing';
+    $router = new Phprouter();
+    $router->get('/thing', function () {
+    });
+    $router->post('/thing', function () {
+    });
+    $router->match('PUT', '/thing', function () {
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return $status;
+})(), 405);
+
+check('path match for 405 respects anchors', (function () {
+    // a route that only covers a prefix must not make the path exist.
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/adminXYZ';
+    $router = new Phprouter();
+    $router->get('/admin)|(/x', function () {
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 404);
 
 expect('pipe separated methods', 'PATCH', '/test', function ($r) {
     $r->match('GET|PATCH', '/test', function () {
     });
 }, true, [], 200);
+
+// --- HEAD -----------------------------------------------------------------
+
+check('HEAD is dispatched to the GET route', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/page';
+    $router = new Phprouter();
+    $router->get('/page', function () {
+        echo "body should not survive";
+    });
+    ob_start();
+    try {
+        $status = $router->run();
+        $body = ob_get_clean();
+    } catch (\Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    return [$status, $body];
+})(), [200, '']);
+
+check('HEAD still runs the handler for its headers', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/page';
+    $router = new Phprouter();
+    $ran = false;
+    $router->get('/page', function () use (&$ran) {
+        $ran = true;
+        echo "discarded";
+    });
+    ob_start();
+    try {
+        $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return $ran;
+})(), true);
+
+check('HEAD on a GET-less path is 405, not 404', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/submit';
+    $router = new Phprouter();
+    $router->post('/submit', function () {
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 405);
+
+check('explicit HEAD route is used as-is', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'HEAD';
+    $_SERVER['REQUEST_URI'] = '/meta';
+    $router = new Phprouter();
+    $which = null;
+    $router->get('/meta', function () use (&$which) {
+        $which = 'get';
+    });
+    $router->match('HEAD', '/meta', function () use (&$which) {
+        $which = 'head';
+    });
+    ob_start();
+    try {
+        $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return $which;
+})(), 'head');
 
 // --- 404 ------------------------------------------------------------------
 
