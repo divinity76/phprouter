@@ -28,6 +28,15 @@ $router->get('/sized', function () {
     header('Content-Length: 999');
     echo "short";
 });
+$router->get('/leaked', function () {
+    echo "outer";
+    ob_start();
+    echo "inner"; // never closed
+});
+$router->get('/big', function () {
+    $chunk = str_repeat('x', 65536);
+    for ($i = 0; $i < 32; ++$i) { echo $chunk; } // 2 MiB
+});
 $router->get('/nested', function () {
     echo "aaa";
     ob_start();
@@ -139,6 +148,15 @@ check('handler-set Content-Length is kept', contentLength($r['head']), '999');
 // nested buffers still sum to the full body length.
 $r = request($port, 'HEAD', '/nested');
 check('nested buffers are measured', contentLength($r['head']), '9');
+
+// a buffer the handler opens and never closes is still counted, and must not
+// be counted twice.
+$r = request($port, 'HEAD', '/leaked');
+check('a leaked handler buffer is counted once', contentLength($r['head']), '10');
+
+// a large body is streamed through the counting buffer, not held in memory.
+$r = request($port, 'HEAD', '/big');
+check('large body length is exact', contentLength($r['head']), (string) (2 * 1024 * 1024));
 
 // an explicit HEAD route wins over the GET fallback.
 $r = request($port, 'HEAD', '/explicit');

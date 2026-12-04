@@ -309,23 +309,31 @@ class Phprouter
     private static function callDiscardingOutput(callable $cb, array $args): void
     {
         $level = ob_get_level();
-        $chunks = [];
-        ob_start();
+        $length = 0;
+        // a callback buffer counts what the handler writes and returns '' so
+        // nothing is kept: the body is never held in memory just to be
+        // measured. ob_get_clean() + strlen() would copy the whole body out
+        // and then throw the copy away.
+        ob_start(static function (string $chunk) use (&$length): string {
+            $length += strlen($chunk);
+            return '';
+        }, 65536);
         try {
             $cb(...$args);
-            // close every nested buffer, keeping what each one produced.
-            while (ob_get_level() > $level) {
-                $chunks[] = (string) ob_get_clean();
-            }
         } finally {
             while (ob_get_level() > $level) {
+                // the topmost buffer is ours. ob_end_clean() runs our callback
+                // for whatever is still in it, so it must not be counted here
+                // as well. buffers the handler opened itself are not seen by
+                // the callback, so they are counted before being discarded.
+                if (ob_get_level() > $level + 1) {
+                    $length += (int) ob_get_length();
+                }
                 ob_end_clean();
             }
         }
-        // nested buffers come off the stack innermost-first.
-        $body = implode('', array_reverse($chunks));
-        if ($body !== '' && !headers_sent() && !self::hasHeader('Content-Length')) {
-            header('Content-Length: ' . strlen($body));
+        if ($length > 0 && !headers_sent() && !self::hasHeader('Content-Length')) {
+            header('Content-Length: ' . $length);
         }
     }
 
