@@ -143,6 +143,9 @@ $router->headFallsBackToGet = false;
 ```
 
 `HEAD` then has to be registered explicitly, and `Allow` stops advertising it.
+this is a deliberate departure from RFC 9110 9.1, which expects a server that
+answers `GET` to answer `HEAD` too, so only turn it off when the handler really
+cannot be run twice.
 
 `OPTIONS` has no special handling, so it is either answered by an `OPTIONS`
 route you register or it is a 405 naming the methods that path does answer.

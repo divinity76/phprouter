@@ -159,7 +159,9 @@ check('Allow omits HEAD when the fallback is off', allowSet($r['head']), ['GET']
 $r = request($port, 'HEAD', '/page');
 check('HEAD /page status', $r['code'], 200);
 check('HEAD /page keeps the GET route headers', (bool) preg_match('/^X-From-Route:\s*yes\r$/mi', $r['head']), true);
-check('HEAD /page sends no body', $r['body'], '');
+// body discard is asserted at the php layer in tests/run.php: neither
+// CURLOPT_NOBODY nor php -S exposes a HEAD body, so asserting it here would
+// pass even if the router leaked one.
 
 // HEAD must advertise the length GET would have sent (RFC 9110 9.3.2).
 $r = request($port, 'HEAD', '/page');

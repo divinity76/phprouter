@@ -12,7 +12,10 @@
         "psr-4": {"Divinity76\\": "src/Divinity76/"}
     },
     "scripts": {
-        "test": "php tests/run.php"
+        "test": [
+            "php tests/run.php",
+            "php tests/headers.php"
+        ]
     }
 }
 
