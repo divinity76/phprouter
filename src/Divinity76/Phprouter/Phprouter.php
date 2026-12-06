@@ -65,21 +65,21 @@ class Phprouter
         ], $rex, $cb);
     }
 
+    /**
+     * register a route. the pattern is anchored for you.
+     *
+     * leading pcre verbs such as (*UTF) or (*UCP) have to come before the
+     * anchors, which this cannot do without parsing the pattern, so they are
+     * not supported here: use matchRawRex() and write the verb yourself.
+     */
     public function match(array|string $methods, string $rex, callable $cb): void
     {
-        // pcre only accepts leading verbs like (*UTF) or (*UCP) at the very
-        // start of a pattern, so hoist them in front of the anchors.
-        $verbs = '';
-        if (preg_match('/\A(?:\(\*[A-Z_0-9=]+\))+/', $rex, $m)) {
-            $verbs = $m[0];
-            $rex = substr($rex, strlen($verbs));
-        }
         // \x01 as the delimiter. '#' would collide with regex syntax that a
         // route can legitimately contain, such as (?#comment) or a (?x) mode
         // comment.
         // (?:...) keeps a top-level alternation inside the anchors.
         // \z instead of $ because $ also matches before a trailing newline.
-        $rex = "\x01" . $verbs . "^(?:" . $rex . ")\z\x01";
+        $rex = "\x01^(?:" . $rex . ")\z\x01";
         $this->addRoute($methods, $rex, $cb, true);
     }
 

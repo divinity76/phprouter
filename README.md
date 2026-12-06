@@ -72,10 +72,16 @@ a route using `(?x)` must not end with a `#` comment: the wrapper's closing
 `)` would be swallowed by the comment and registration would throw. put a
 newline before the end, or use `matchRawRex()`.
 
-leading pcre verbs are hoisted in front of the anchors, since pcre only accepts
-them at the very start of a pattern. that is how you get unicode-aware matching
-through `get()`/`match()`: `$router->get('(*UTF)/\p{L}+', ...)`, or `(*UCP)` to
-also make `\w`, `\d` and `\s` unicode-aware.
+a leading pcre verb such as `(*UTF)` or `(*UCP)` is not supported through
+`get()`/`match()`: pcre wants it before everything else, and putting it there
+would mean the router parsing your pattern. write the anchored pattern yourself
+and pass it to `matchRawRex()`, which accepts any delimiter:
+
+```
+$router->matchRawRex('GET', '#(*UTF)^/\p{L}+\z#', function ($name) { /* ... */ });
+```
+
+`(*UCP)` additionally makes `\w`, `\d` and `\s` unicode-aware.
 
 if pcre refuses to evaluate a route (the backtrack or jit limit), `run()` sets
 500 and returns. a path whose bytes a `u`-mode route cannot decode is 400

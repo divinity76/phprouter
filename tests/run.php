@@ -877,11 +877,30 @@ check('empty request target is 400', (function () {
     }
 })(), 400);
 
-check('a leading (*UTF) verb is hoisted', (function () {
+// a leading verb cannot be hoisted through match(), because that would mean
+// parsing the pattern. the developer writes it themselves via matchRawRex().
+check('a leading verb is rejected by match() (debug)', (function () {
+    $router = new Phprouter();
+    $router->debug = true;
+    set_error_handler(static function (): bool {
+        return true; // the pcre warning is the expected failure mode
+    });
+    try {
+        $router->get('(*UTF)/\p{L}+', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    } finally {
+        restore_error_handler();
+    }
+})(), 'InvalidArgumentException');
+
+check('matchRawRex() takes a leading verb', (function () {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['REQUEST_URI'] = '/héllo';
     $router = new Phprouter();
-    $router->get('(*UTF)/\p{L}+', function () {
+    $router->matchRawRex('GET', "\x01(*UTF)^/\p{L}+\z\x01", function () {
     });
     ob_start();
     try {
