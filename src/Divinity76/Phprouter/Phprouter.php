@@ -65,13 +65,6 @@ class Phprouter
         ], $rex, $cb);
     }
 
-    /**
-     * register a route. the pattern is anchored for you.
-     *
-     * leading pcre verbs such as (*UTF) or (*UCP) have to come before the
-     * anchors, which this cannot do without parsing the pattern, so they are
-     * not supported here: use matchRawRex() and write the verb yourself.
-     */
     public function match(array|string $methods, string $rex, callable $cb): void
     {
         // \x01 as the delimiter. '#' would collide with regex syntax that a
