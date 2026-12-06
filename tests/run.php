@@ -737,6 +737,33 @@ check('an associative methods array throws at registration (debug)', (function (
     }
 })(), 'LogicException');
 
+check('empty methods throw at registration (debug)', (function () {
+    $router = new Phprouter();
+    $router->debug = true;
+    try {
+        $router->match('', '/x', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    }
+})(), 'InvalidArgumentException');
+
+check('empty methods register a dead route without debug', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/x';
+    $router = new Phprouter();
+    $router->match('', '/x', function () {
+        echo "should never run";
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 404);
+
 check('an empty method token throws at registration (debug)', (function () {
     try {
         $router = new Phprouter();

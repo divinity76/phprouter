@@ -94,9 +94,6 @@ class Phprouter
         } elseif ($this->debug && !array_is_list($methods)) {
             throw new \LogicException("methods must be a list, not an associative array");
         }
-        if ($methods === []) {
-            throw new \InvalidArgumentException("methods cannot be empty");
-        }
         if ($this->debug) {
             $this->validateRoute($methods, $rex);
         }
@@ -116,6 +113,9 @@ class Phprouter
      */
     private function validateRoute(array $methods, string $rex): void
     {
+        if ($methods === []) {
+            throw new \InvalidArgumentException("methods cannot be empty");
+        }
         // an http method token, per RFC 9110 5.6.2. rejecting a typo here
         // avoids a route that can never match, or an invalid Allow header.
         $methodToken = '/\A[!#$%&\'*+.^_`|~0-9A-Za-z-]+\z/';
