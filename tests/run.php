@@ -175,8 +175,9 @@ expect('# inside (?#comment) works', 'GET', '/foo', function ($r) {
 
 // --- broken regexes fail at registration ----------------------------------
 
-check('invalid regex throws at registration', (function () {
+check('invalid regex throws at registration (debug)', (function () {
     $router = new Phprouter();
+    $router->debug = true;
     // the compile warning is part of the failure mode; swallow it here so the
     // test output stays readable.
     set_error_handler(static function (): bool {
@@ -707,9 +708,11 @@ check('an over-long capture at a late offset is refused', (function () {
 
 // --- method validation ----------------------------------------------------
 
-check('an associative methods array throws at registration', (function () {
+check('an associative methods array throws at registration (debug)', (function () {
     try {
-        (new Phprouter())->match(['GET' => true], '/x', function () {
+        $router = new Phprouter();
+        $router->debug = true;
+        $router->match(['GET' => true], '/x', function () {
         });
         return 'no exception';
     } catch (\InvalidArgumentException $e) {
@@ -717,7 +720,52 @@ check('an associative methods array throws at registration', (function () {
     }
 })(), 'InvalidArgumentException');
 
-check('an empty method token throws at registration', (function () {
+check('an empty method token throws at registration (debug)', (function () {
+    try {
+        $router = new Phprouter();
+        $router->debug = true;
+        $router->match('GET|', '/x', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    }
+})(), 'InvalidArgumentException');
+
+// --- debug off is the default and skips validation -----------------------
+
+check('an invalid regex is not compiled without debug', (function () {
+    try {
+        (new Phprouter())->get('/admin(', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    }
+})(), 'no exception');
+
+check('an invalid regex is a 500 on the request that reaches it', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/admin';
+    $router = new Phprouter();
+    set_error_handler(static function (): bool {
+        return true; // the pcre warning is expected here
+    });
+    try {
+        $router->get('/admin(', function () {
+        });
+        ob_start();
+        try {
+            return $router->run();
+        } finally {
+            ob_end_clean();
+        }
+    } finally {
+        restore_error_handler();
+    }
+})(), 500);
+
+check('an invalid method is not validated without debug', (function () {
     try {
         (new Phprouter())->match('GET|', '/x', function () {
         });
@@ -725,7 +773,23 @@ check('an empty method token throws at registration', (function () {
     } catch (\InvalidArgumentException $e) {
         return 'InvalidArgumentException';
     }
-})(), 'InvalidArgumentException');
+})(), 'no exception');
+
+check('an invalid method never matches and does not fatal on 405', (function () {
+    $_SERVER['REQUEST_METHOD'] = 'DELETE';
+    $_SERVER['REQUEST_URI'] = '/x';
+    $router = new Phprouter();
+    $router->match(['GET' => true], '/x', function () {
+    });
+    $router->match('GET|', '/x', function () {
+    });
+    ob_start();
+    try {
+        return $router->run();
+    } finally {
+        ob_end_clean();
+    }
+})(), 405);
 
 // --- request target forms -------------------------------------------------
 

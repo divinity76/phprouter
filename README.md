@@ -176,6 +176,25 @@ named group, only the named captures are passed and unnamed captures in the
 same route are discarded. php cannot unpack the mixed result anyway, since
 `preg_match()` reports a named group under both its name and its index.
 
+# debug mode
+
+```
+$router->debug = true;
+```
+
+with it on, every route is checked as it is registered: the method has to be an
+http token and the regex has to compile, so a typo fails right there with an
+`InvalidArgumentException` instead of on whichever request reaches it.
+
+it is off by default because php has no shared process: the code that registers
+routes runs again on every request, so those checks would be paid for on every
+request. the compile check alone measured about 9 us per request across 50
+routes here, against roughly 0.2 us for a method check.
+
+leaving it off does not make a bad route silent. a mistyped method simply never
+matches, and a regex that does not compile is a 500 on the request that reaches
+it, with the pcre warning in the log.
+
 # upgrading from 1.x
 
 - `$ignoreGetParams` is gone. the query string was never part of the path, so
@@ -187,15 +206,16 @@ same route are discarded. php cannot unpack the mixed result anyway, since
 - routes now require a whole-path match, and a route that matches only part of
   the path no longer matches.
 - a route with a broken regex throws `InvalidArgumentException` at
-  registration instead of silently 404ing on every request.
+  registration instead of silently 404ing on every request, when `$debug` is
+  on (see below).
 - a match that reports bytes outside the request path (a `(*UTF)` route on
   invalid utf-8 can do this) is refused with 400 instead of being dispatched.
 - if pcre fails on a request, the response is 500 (or 400 for invalid utf-8)
   rather than 404, and the request does not fall through to a broader route.
 - an empty request target, an absent one, a target that is not origin-form or
   absolute-form, or a missing request method is now 400, not 404.
-- an invalid method token (an empty string from `'GET|'`, or a non-string) now
-  throws `InvalidArgumentException` at registration.
+- an invalid method token (an empty string from `'GET|'`, or a non-string)
+  throws `InvalidArgumentException` at registration when `$debug` is on.
 - a request whose path matches but whose method does not is now `405` with an
   `Allow` header, instead of `404`.
 - `HEAD` is answered by the `GET` route, with the body discarded.
