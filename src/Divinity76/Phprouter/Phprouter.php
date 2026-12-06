@@ -368,13 +368,13 @@ class Phprouter
      * is every reported match and capture actually a slice of the subject?
      *
      * expects PREG_OFFSET_CAPTURE, so each entry is [string|null, int offset].
-     * a match has to start inside the subject and end inside it, and the bytes
-     * it reports have to be the bytes that are there. a match that starts late
-     * (a K route, say) can be short and still run past the end, so checking
-     * length alone is not enough.
      *
-     * the trigger is (*UTF) on invalid utf-8, where pcre can report bytes it
-     * never read; those bytes come from process memory.
+     * this guards CVE-2026-89160: pcre2 before 10.48 can report a match that
+     * runs past the end of an invalid utf-8 subject under
+     * PCRE2_MATCH_INVALID_UTF, and the bytes beyond it are whatever follows
+     * the string in memory. a route reaches that through (*UTF) or the u
+     * modifier. it stops the disclosure, not the out-of-bounds read; the real
+     * fix is pcre2 10.48.
      */
     private static function matchIsSound(array $matches, string $subject): bool
     {

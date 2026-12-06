@@ -216,8 +216,9 @@ it, with the pcre warning in the log.
 - a route with a broken regex throws `InvalidArgumentException` at
   registration instead of silently 404ing on every request, when `$debug` is
   on (see below).
-- a match that reports bytes outside the request path (a `(*UTF)` route on
-  invalid utf-8 can do this) is refused with 400 instead of being dispatched.
+- a match that reports bytes outside the request path is refused with 400
+  instead of being dispatched. this is a guard for CVE-2026-89160, where pcre2
+  before 10.48 reports such a match for an invalid utf-8 subject.
 - if pcre fails on a request, the response is 500 (or 400 for invalid utf-8)
   rather than 404, and the request does not fall through to a broader route.
 - an empty request target, an absent one, a target that is not origin-form or
