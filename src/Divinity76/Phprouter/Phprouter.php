@@ -91,8 +91,6 @@ class Phprouter
     {
         if (is_string($methods)) {
             $methods = $methods === '' ? [] : explode('|', $methods);
-        } elseif ($this->debug && !array_is_list($methods)) {
-            throw new \LogicException("methods must be a list, not an associative array");
         }
         if ($this->debug) {
             $this->validateRoute($methods, $rex);
@@ -113,6 +111,9 @@ class Phprouter
      */
     private function validateRoute(array $methods, string $rex): void
     {
+        if (!array_is_list($methods)) {
+            throw new \LogicException("methods must be a list, not an associative array");
+        }
         if ($methods === []) {
             throw new \InvalidArgumentException("methods cannot be empty");
         }
