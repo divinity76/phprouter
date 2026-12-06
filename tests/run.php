@@ -732,10 +732,10 @@ check('an associative methods array throws at registration (debug)', (function (
         $router->match(['GET' => true], '/x', function () {
         });
         return 'no exception';
-    } catch (\InvalidArgumentException $e) {
-        return 'InvalidArgumentException';
+    } catch (\LogicException $e) {
+        return 'LogicException';
     }
-})(), 'InvalidArgumentException');
+})(), 'LogicException');
 
 check('an empty method token throws at registration (debug)', (function () {
     try {

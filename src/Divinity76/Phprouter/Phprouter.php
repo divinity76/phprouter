@@ -91,11 +91,9 @@ class Phprouter
     {
         if (is_string($methods)) {
             $methods = $methods === '' ? [] : explode('|', $methods);
+        } elseif ($this->debug && !array_is_list($methods)) {
+            throw new \LogicException("methods must be a list, not an associative array");
         }
-        // array_values() normalizes keys, which is what stops an associative
-        // array from reaching ...unpacking on the 405 path. it is a plain
-        // hash walk, so it is not worth gating behind $debug.
-        $methods = array_values($methods);
         if ($methods === []) {
             throw new \InvalidArgumentException("methods cannot be empty");
         }

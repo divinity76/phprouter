@@ -190,9 +190,9 @@ same route are discarded. php cannot unpack the mixed result anyway, since
 $router->debug = true;
 ```
 
-with it on, every route is checked as it is registered: the method has to be an
-http token and the regex has to compile, so a typo fails right there with an
-`InvalidArgumentException` instead of on whichever request reaches it.
+with it on, every route is checked as it is registered: the methods have to be a
+list of http tokens and the regex has to compile, so a typo fails right there
+instead of on whichever request reaches it.
 
 it is off by default because php has no shared process: the code that registers
 routes runs again on every request, so those checks would be paid for on every
