@@ -685,43 +685,47 @@ check('pcre failure on a non-matching method is 400, not 404', (function () {
     }
 })(), 400);
 
-check('a capture longer than the path is refused', (function () {
-    // (*UTF) on invalid utf-8 can make pcre report bytes past the subject.
+// CVE-2026-89160 only misbehaves on pcre2 < 10.48, so these assert the
+// invariant (no over-long capture reaches a handler) rather than a status: on
+// a patched runtime the match is sound and simply dispatches.
+
+check('an over-long capture never reaches the handler (short path)', (function () {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['REQUEST_URI'] = "/\xFF";
+    $pathLength = strlen($_SERVER['REQUEST_URI']);
     $router = new Phprouter();
-    $router->matchRawRex('GET', '#(*UTF)^/(.*)#', function ($capture) {
-        echo "leaked " . strlen($capture);
+    $seen = 'no dispatch';
+    $router->matchRawRex('GET', '#(*UTF)^/(.*)#', function ($capture) use (&$seen, $pathLength) {
+        $seen = strlen($capture) > $pathLength ? 'over-long' : 'sound';
     });
     ob_start();
     try {
-        $status = $router->run();
-        $body = ob_get_clean();
-    } catch (\Throwable $e) {
-        ob_end_clean();
-        throw $e;
-    }
-    return [$status, $body];
-})(), [400, '']);
-
-check('an over-long capture at a late offset is refused', (function () {
-    // the match starts at offset > 0 via \K, so the capture is short in
-    // absolute terms but still runs past the end of the path.
-    $_SERVER['REQUEST_METHOD'] = 'GET';
-    $_SERVER['REQUEST_URI'] = '/' . str_repeat('A', 100) . "\xFF";
-    $router = new Phprouter();
-    $leaked = null;
-    $router->matchRawRex('GET', "#(*UTF)/A{100}\K(.*)#", function ($capture) use (&$leaked) {
-        $leaked = bin2hex($capture);
-    });
-    ob_start();
-    try {
-        $status = $router->run();
+        $router->run();
     } finally {
         ob_end_clean();
     }
-    return [$status, $leaked];
-})(), [400, null]);
+    return $seen;
+})(), 'no dispatch');
+
+check('an over-long capture never reaches the handler (late offset)', (function () {
+    // the match starts at offset > 0 via \K, so the capture is short in
+    // absolute terms but can still run past the end of the path.
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/' . str_repeat('A', 100) . "\xFF";
+    $pathLength = strlen($_SERVER['REQUEST_URI']);
+    $router = new Phprouter();
+    $seen = 'no dispatch';
+    $router->matchRawRex('GET', "#(*UTF)/A{100}\K(.*)#", function ($capture) use (&$seen, $pathLength) {
+        $seen = strlen($capture) > $pathLength ? 'over-long' : 'sound';
+    });
+    ob_start();
+    try {
+        $router->run();
+    } finally {
+        ob_end_clean();
+    }
+    return $seen;
+})(), 'no dispatch');
 
 // --- method validation ----------------------------------------------------
 

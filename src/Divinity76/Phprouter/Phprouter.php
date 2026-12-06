@@ -305,12 +305,11 @@ class Phprouter
                     // way, an anchored route must cover the whole path.
                     continue;
                 }
-                if (!self::matchIsSound($matches, $requestPath)) {
-                    // pcre reported bytes that do not exist in the path. this
-                    // happens with (*UTF) on invalid utf-8: an unanchored route
-                    // can report a match or capture running past the subject,
-                    // and those bytes come from process memory. never dispatch
-                    // such a match.
+                if (self::pcreIsVulnerable() && !self::matchIsSound($matches, $requestPath)) {
+                    // pcre reported bytes that do not exist in the path: an
+                    // unanchored route can report a match or capture running
+                    // past the subject, and those bytes come from process
+                    // memory. never dispatch such a match.
                     http_response_code(400);
                     return 400;
                 }
@@ -365,6 +364,24 @@ class Phprouter
     }
 
     /**
+     * is this pcre2 affected by CVE-2026-89160, fixed in 10.48?
+     *
+     * PCRE_VERSION reads like "10.46 2025-08-27", and version_compare() would
+     * call "10.48 2025-11-01" older than "10.48" because of the date, so only
+     * the leading number is compared.
+     */
+    private static function pcreIsVulnerable(): bool
+    {
+        static $vulnerable = null;
+        if ($vulnerable === null) {
+            preg_match('/^(\d+\.\d+)/', PCRE_VERSION, $m);
+            // unparseable: assume affected, so the guard stays on.
+            $vulnerable = version_compare($m[1] ?? '0.0', '10.48', '<');
+        }
+        return $vulnerable;
+    }
+
+    /**
      * is every reported match and capture actually a slice of the subject?
      *
      * expects PREG_OFFSET_CAPTURE, so each entry is [string|null, int offset].
@@ -373,8 +390,9 @@ class Phprouter
      * runs past the end of an invalid utf-8 subject under
      * PCRE2_MATCH_INVALID_UTF, and the bytes beyond it are whatever follows
      * the string in memory. a route reaches that through (*UTF) or the u
-     * modifier. it stops the disclosure, not the out-of-bounds read; the real
-     * fix is pcre2 10.48.
+     * modifier. it stops the disclosure, not the out-of-bounds read.
+     *
+     * only called on affected pcre2, so a patched runtime pays nothing.
      */
     private static function matchIsSound(array $matches, string $subject): bool
     {
@@ -612,7 +630,10 @@ class Phprouter
         if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0][0] !== $requestPath) {
             return false;
         }
-        return self::matchIsSound($matches, $requestPath) ? true : 400;
+        if (self::pcreIsVulnerable() && !self::matchIsSound($matches, $requestPath)) {
+            return 400;
+        }
+        return true;
     }
 
     /**
