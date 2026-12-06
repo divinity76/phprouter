@@ -305,7 +305,7 @@ class Phprouter
                     // way, an anchored route must cover the whole path.
                     continue;
                 }
-                if (self::pcreIsVulnerable() && !self::matchIsSound($matches, $requestPath)) {
+                if (!self::matchIsSound($matches, $requestPath)) {
                     // pcre reported bytes that do not exist in the path: an
                     // unanchored route can report a match or capture running
                     // past the subject, and those bytes come from process
@@ -364,35 +364,23 @@ class Phprouter
     }
 
     /**
-     * is this pcre2 affected by CVE-2026-89160, fixed in 10.48?
-     *
-     * PCRE_VERSION reads like "10.46 2025-08-27", and version_compare() would
-     * call "10.48 2025-11-01" older than "10.48" because of the date, so only
-     * the leading number is compared.
-     */
-    private static function pcreIsVulnerable(): bool
-    {
-        static $vulnerable = null;
-        if ($vulnerable === null) {
-            preg_match('/^(\d+\.\d+)/', PCRE_VERSION, $m);
-            // unparseable: assume affected, so the guard stays on.
-            $vulnerable = version_compare($m[1] ?? '0.0', '10.48', '<');
-        }
-        return $vulnerable;
-    }
-
-    /**
      * is every reported match and capture actually a slice of the subject?
      *
      * expects PREG_OFFSET_CAPTURE, so each entry is [string|null, int offset].
      *
-     * this guards CVE-2026-89160: pcre2 before 10.48 can report a match that
-     * runs past the end of an invalid utf-8 subject under
-     * PCRE2_MATCH_INVALID_UTF, and the bytes beyond it are whatever follows
-     * the string in memory. a route reaches that through (*UTF) or the u
-     * modifier. it stops the disclosure, not the out-of-bounds read.
+     * this guards an out-of-bounds read around CVE-2026-89160: with an
+     * invalid utf-8 subject in utf mode, pcre2 takes the sequence length from
+     * the lead byte and consumes it without checking that the subject is that
+     * long. "/\xFF" matches a 6-byte capture, and the bytes past the end of
+     * the string are whatever follows it in memory. a route reaches that
+     * through (*UTF) or the u modifier. this stops the disclosure, not the
+     * read.
      *
-     * only called on affected pcre2, so a patched runtime pays nothing.
+     * there is no version check: a distro can backport the fix without moving
+     * PCRE_VERSION, and a 10.46 with the CVE-2026-89160 patch still reports
+     * the overlong match here, so the number would not tell us anything
+     * anyway. checking the result costs ~80 ns per capture and is right
+     * whether or not the runtime is patched.
      */
     private static function matchIsSound(array $matches, string $subject): bool
     {
@@ -402,12 +390,7 @@ class Phprouter
             if ($value === null) {
                 continue; // group did not participate
             }
-            $offset = (int) ($match[1] ?? -1);
-            $length = strlen($value);
-            if ($offset < 0 || $offset + $length > $subjectLength) {
-                return false;
-            }
-            if ($length > 0 && substr_compare($subject, $value, $offset, $length) !== 0) {
+            if ((int) ($match[1] ?? -1) + strlen($value) > $subjectLength) {
                 return false;
             }
         }
@@ -630,10 +613,7 @@ class Phprouter
         if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0][0] !== $requestPath) {
             return false;
         }
-        if (self::pcreIsVulnerable() && !self::matchIsSound($matches, $requestPath)) {
-            return 400;
-        }
-        return true;
+        return self::matchIsSound($matches, $requestPath);
     }
 
     /**

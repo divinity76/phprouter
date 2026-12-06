@@ -217,9 +217,11 @@ it, with the pcre warning in the log.
   registration instead of silently 404ing on every request, when `$debug` is
   on (see below).
 - a match that reports bytes outside the request path is refused with 400
-  instead of being dispatched. this is a guard for CVE-2026-89160, where pcre2
-  before 10.48 reports such a match for an invalid utf-8 subject. it only runs
-  when `PCRE_VERSION` is below 10.48, so a patched runtime pays nothing for it.
+  instead of being dispatched. this guards an out-of-bounds read around
+  CVE-2026-89160: in utf mode pcre2 takes a sequence length from the lead byte
+  and can consume more bytes than the subject has, returning whatever follows
+  it in memory. there is no version check, because a distro can backport the
+  fix without changing `PCRE_VERSION`.
 - if pcre fails on a request, the response is 500 (or 400 for invalid utf-8)
   rather than 404, and the request does not fall through to a broader route.
 - an empty request target, an absent one, a target that is not origin-form or
