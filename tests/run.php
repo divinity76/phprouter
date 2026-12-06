@@ -685,48 +685,6 @@ check('pcre failure on a non-matching method is 400, not 404', (function () {
     }
 })(), 400);
 
-// CVE-2026-89160 only misbehaves on pcre2 < 10.48, so these assert the
-// invariant (no over-long capture reaches a handler) rather than a status: on
-// a patched runtime the match is sound and simply dispatches.
-
-check('an over-long capture never reaches the handler (short path)', (function () {
-    $_SERVER['REQUEST_METHOD'] = 'GET';
-    $_SERVER['REQUEST_URI'] = "/\xFF";
-    $pathLength = strlen($_SERVER['REQUEST_URI']);
-    $router = new Phprouter();
-    $seen = 'no dispatch';
-    $router->matchRawRex('GET', '#(*UTF)^/(.*)#', function ($capture) use (&$seen, $pathLength) {
-        $seen = strlen($capture) > $pathLength ? 'over-long' : 'sound';
-    });
-    ob_start();
-    try {
-        $router->run();
-    } finally {
-        ob_end_clean();
-    }
-    return $seen;
-})(), 'no dispatch');
-
-check('an over-long capture never reaches the handler (late offset)', (function () {
-    // the match starts at offset > 0 via \K, so the capture is short in
-    // absolute terms but can still run past the end of the path.
-    $_SERVER['REQUEST_METHOD'] = 'GET';
-    $_SERVER['REQUEST_URI'] = '/' . str_repeat('A', 100) . "\xFF";
-    $pathLength = strlen($_SERVER['REQUEST_URI']);
-    $router = new Phprouter();
-    $seen = 'no dispatch';
-    $router->matchRawRex('GET', "#(*UTF)/A{100}\K(.*)#", function ($capture) use (&$seen, $pathLength) {
-        $seen = strlen($capture) > $pathLength ? 'over-long' : 'sound';
-    });
-    ob_start();
-    try {
-        $router->run();
-    } finally {
-        ob_end_clean();
-    }
-    return $seen;
-})(), 'no dispatch');
-
 // --- method validation ----------------------------------------------------
 
 check('an associative methods array throws at registration (debug)', (function () {

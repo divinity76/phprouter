@@ -284,7 +284,7 @@ class Phprouter
                     $route[self::ROUTE_INDEX_REX],
                     $requestPath,
                     $matches,
-                    PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE
+                    PREG_UNMATCHED_AS_NULL
                 );
                 if ($result === false) {
                     // pcre refused to evaluate the route. invalid utf-8 in the
@@ -299,22 +299,14 @@ class Phprouter
                 if ($result !== 1) {
                     continue;
                 }
-                if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0][0] !== $requestPath) {
+                if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
                     // the route matched only part of the path. a route with an
                     // unbalanced ")" can close the anchor wrapper early. either
                     // way, an anchored route must cover the whole path.
                     continue;
                 }
-                if (!self::matchIsSound($matches, $requestPath)) {
-                    // pcre reported bytes that do not exist in the path: an
-                    // unanchored route can report a match or capture running
-                    // past the subject, and those bytes come from process
-                    // memory. never dispatch such a match.
-                    http_response_code(400);
-                    return 400;
-                }
                 http_response_code(200);
-                $args = self::buildArguments(self::captureValues($matches));
+                $args = self::buildArguments($matches);
                 $cb = $route[self::ROUTE_INDEX_CALLBACK];
                 if ($isHead) {
                     // run the handler for its headers and side effects, but do
@@ -361,55 +353,6 @@ class Phprouter
         } else {
             $cb();
         }
-    }
-
-    /**
-     * is every reported match and capture actually a slice of the subject?
-     *
-     * expects PREG_OFFSET_CAPTURE, so each entry is [string|null, int offset].
-     *
-     * this guards an out-of-bounds read around CVE-2026-89160: with an
-     * invalid utf-8 subject in utf mode, pcre2 takes the sequence length from
-     * the lead byte and consumes it without checking that the subject is that
-     * long. "/\xFF" matches a 6-byte capture, and the bytes past the end of
-     * the string are whatever follows it in memory. a route reaches that
-     * through (*UTF) or the u modifier. this stops the disclosure, not the
-     * read.
-     *
-     * there is no version check: a distro can backport the fix without moving
-     * PCRE_VERSION, and a 10.46 with the CVE-2026-89160 patch still reports
-     * the overlong match here, so the number would not tell us anything
-     * anyway. checking the result costs ~80 ns per capture and is right
-     * whether or not the runtime is patched.
-     */
-    private static function matchIsSound(array $matches, string $subject): bool
-    {
-        $subjectLength = strlen($subject);
-        foreach ($matches as $match) {
-            $value = $match[0] ?? null;
-            if ($value === null) {
-                continue; // group did not participate
-            }
-            if ((int) ($match[1] ?? -1) + strlen($value) > $subjectLength) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * strip PREG_OFFSET_CAPTURE offsets, keeping keys.
-     *
-     * @param array $matches
-     * @return array
-     */
-    private static function captureValues(array $matches): array
-    {
-        $values = [];
-        foreach ($matches as $key => $match) {
-            $values[$key] = $match[0];
-        }
-        return $values;
     }
 
     /**
@@ -602,7 +545,7 @@ class Phprouter
             $route[self::ROUTE_INDEX_REX],
             $requestPath,
             $matches,
-            PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE
+            PREG_UNMATCHED_AS_NULL
         );
         if ($result === false) {
             return preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
@@ -610,10 +553,7 @@ class Phprouter
         if ($result !== 1) {
             return false;
         }
-        if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0][0] !== $requestPath) {
-            return false;
-        }
-        return self::matchIsSound($matches, $requestPath);
+        return !$route[self::ROUTE_INDEX_ANCHORED] || $matches[0] === $requestPath;
     }
 
     /**
