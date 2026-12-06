@@ -21,13 +21,6 @@ class Phprouter
 
     private const ROUTE_INDEX_ANCHORED = 3;
 
-    /**
-     * an http method token, per RFC 9110 5.6.2. used to reject typos that
-     * would otherwise produce a route that can never match, or an invalid
-     * Allow header.
-     */
-    private const METHOD_TOKEN = '/\A[!#$%&\'*+.^_`|~0-9A-Za-z-]+\z/';
-
     private array $routes = [];
 
     /**
@@ -131,8 +124,11 @@ class Phprouter
      */
     private function validateRoute(array $methods, string $rex): void
     {
+        // an http method token, per RFC 9110 5.6.2. rejecting a typo here
+        // avoids a route that can never match, or an invalid Allow header.
+        $methodToken = '/\A[!#$%&\'*+.^_`|~0-9A-Za-z-]+\z/';
         foreach ($methods as $method) {
-            if (!is_string($method) || preg_match(self::METHOD_TOKEN, $method) !== 1) {
+            if (!is_string($method) || preg_match($methodToken, $method) !== 1) {
                 throw new \InvalidArgumentException(
                     "invalid method, expected an http token: " . var_export($method, true)
                 );
