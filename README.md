@@ -55,8 +55,8 @@ targets (proxy-style) are parsed as uris instead, and are not byte-preserving.
 accessor for the raw target: read `$_SERVER['REQUEST_URI']` directly if you need
 the query string. the 404 handler receives the path and the method.
 
-routes are anchored for you: a route is wrapped as `\x01^(?:...)\z\x01`, so it
-has to match the whole path and nothing else. `\z` is used rather than `$`,
+routes are anchored for you: a route is wrapped as `#^(?:...)\z#`, so it has
+to match the whole path and nothing else. `\z` is used rather than `$`,
 because `$` also matches before a trailing newline. the wrapper is
 non-capturing, so a top-level alternation stays anchored and your own capture
 groups and backreferences keep their numbering.
@@ -68,9 +68,11 @@ the route only matches when the reported match covers the entire path. use
 `matchRawRex()` for anything like that. it takes the pattern exactly as given,
 with your own delimiters and anchors, and does not require whole-path coverage.
 
-a route using `(?x)` must not end with a `#` comment: the wrapper's closing
-`)` would be swallowed by the comment and registration would throw. put a
-newline before the end, or use `matchRawRex()`.
+`#` is the regex delimiter, so it cannot appear unescaped in a route. that
+rules out `(?#comment)`, `(?x)` mode comments and a literal `#` in the
+pattern; use `matchRawRex()` with a delimiter of your own if you need one of
+those. a `#` in the request path is unaffected, since the delimiter is only
+about the pattern.
 
 a leading pcre verb such as `(*UTF)` or `(*UCP)` is not supported through
 `get()`/`match()`: pcre wants it before everything else, and putting it there

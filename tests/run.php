@@ -161,15 +161,32 @@ expect('unbalanced ) cannot escape the anchor (suffix)', 'GET', '/xbar', functio
 }, false, [], 404);
 
 expect('matchRawRex is a raw escape hatch (\\K)', 'GET', '/foobar', function ($r, &$o) {
-    $r->matchRawRex("GET", "\x01^/foo\\K(bar)\\z\x01", function ($rest) use (&$o) {
+    $r->matchRawRex("GET", '#^/foo\K(bar)\z#', function ($rest) use (&$o) {
         $o['args'] = [$rest];
     });
 }, true, ['bar'], 200);
 
-// --- # is regex syntax, not a delimiter -----------------------------------
+// --- # is the delimiter, so an unescaped one needs matchRawRex ------------
 
-expect('# inside (?#comment) works', 'GET', '/foo', function ($r) {
-    $r->get('/foo(?#not a delimiter)', function () {
+check('a route containing # is rejected by match() (debug)', (function () {
+    $router = new Phprouter();
+    $router->debug = true;
+    set_error_handler(static function (): bool {
+        return true; // the pcre warning is the expected failure mode
+    });
+    try {
+        $router->get('/foo(?#note)', function () {
+        });
+        return 'no exception';
+    } catch (\InvalidArgumentException $e) {
+        return 'InvalidArgumentException';
+    } finally {
+        restore_error_handler();
+    }
+})(), 'InvalidArgumentException');
+
+expect('matchRawRex allows a literal # in the pattern', 'GET', '/a#b', function ($r) {
+    $r->matchRawRex('GET', '~^/a#b\z~', function () {
     });
 }, true, [], 200);
 
@@ -658,7 +675,7 @@ check('pcre failure on a non-matching method is 400, not 404', (function () {
     $_SERVER['REQUEST_URI'] = "/\xFF";
     $router = new Phprouter();
     // only a POST route, in utf-8 mode, so the second pass must evaluate it
-    $router->matchRawRex('POST', "\x01^/.*\x01u", function () {
+    $router->matchRawRex('POST', '#^/.*#u', function () {
     });
     ob_start();
     try {
@@ -673,7 +690,7 @@ check('a capture longer than the path is refused', (function () {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['REQUEST_URI'] = "/\xFF";
     $router = new Phprouter();
-    $router->matchRawRex('GET', "\x01(*UTF)^/(.*)\x01", function ($capture) {
+    $router->matchRawRex('GET', '#(*UTF)^/(.*)#', function ($capture) {
         echo "leaked " . strlen($capture);
     });
     ob_start();
@@ -694,7 +711,7 @@ check('an over-long capture at a late offset is refused', (function () {
     $_SERVER['REQUEST_URI'] = '/' . str_repeat('A', 100) . "\xFF";
     $router = new Phprouter();
     $leaked = null;
-    $router->matchRawRex('GET', "\x01(*UTF)/A{100}\K(.*)\x01", function ($capture) use (&$leaked) {
+    $router->matchRawRex('GET', "#(*UTF)/A{100}\K(.*)#", function ($capture) use (&$leaked) {
         $leaked = bin2hex($capture);
     });
     ob_start();
@@ -900,7 +917,7 @@ check('matchRawRex() takes a leading verb', (function () {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['REQUEST_URI'] = '/héllo';
     $router = new Phprouter();
-    $router->matchRawRex('GET', "\x01(*UTF)^/\p{L}+\z\x01", function () {
+    $router->matchRawRex('GET', "#(*UTF)^/\p{L}+\z#", function () {
     });
     ob_start();
     try {

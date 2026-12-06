@@ -67,12 +67,13 @@ class Phprouter
 
     public function match(array|string $methods, string $rex, callable $cb): void
     {
-        // \x01 as the delimiter. '#' would collide with regex syntax that a
-        // route can legitimately contain, such as (?#comment) or a (?x) mode
-        // comment.
+        // '#' as the delimiter: it cannot appear in a url, so it is the least
+        // likely to collide with the path you are matching. a route that needs
+        // a literal '#' in its pattern can use matchRawRex() with its own
+        // delimiter.
         // (?:...) keeps a top-level alternation inside the anchors.
         // \z instead of $ because $ also matches before a trailing newline.
-        $rex = "\x01^(?:" . $rex . ")\z\x01";
+        $rex = '#^(?:' . $rex . ')\z#';
         $this->addRoute($methods, $rex, $cb, true);
     }
 
