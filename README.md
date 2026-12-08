@@ -125,7 +125,10 @@ registration runs on every request.
 - `$ignoreGetParams` is gone; the query string is always removed before
   matching. delete any line setting it. read `$_GET` for query data.
 - `getRequestUri()` is gone; `getRequestPath()` returns the matched path.
-- routes must cover the whole path; a partial match no longer matches.
+- routes must cover the whole path; a partial match no longer matches. if you
+  relied on a prefix match, append `[\s\S]*` to the route (`/admin` becomes
+  `/admin[\s\S]*`). `.*` will not do: it stops at a newline, and a path
+  containing one would then fall short.
 - a method mismatch is `405` with `Allow`, not `404`.
 - `HEAD` is answered by the `GET` route, with the body discarded.
 - captures are always strings and optional groups are `null`.
