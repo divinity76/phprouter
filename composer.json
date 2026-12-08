@@ -1,15 +1,22 @@
 {
     "name": "divinity76/phprouter",
     "description": "php router",
+    "version": "2.0.0",
     "keywords": ["router", "routing"],
     "homepage": "https://github.com/divinity76/phprouter",
     "type": "library",
     "license": "Unlicense",
     "require": {
-        "php": ">=7.0"
+        "php": ">=8.2"
     },
     "autoload": {
         "psr-4": {"Divinity76\\": "src/Divinity76/"}
+    },
+    "scripts": {
+        "test": [
+            "php tests/run.php",
+            "php tests/headers.php"
+        ]
     }
 }
 
