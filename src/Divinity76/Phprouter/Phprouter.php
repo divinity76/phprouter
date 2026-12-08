@@ -279,30 +279,15 @@ class Phprouter
                 if (!in_array($tryMethod, $route[self::ROUTE_INDEX_METHODS], true)) {
                     continue;
                 }
-                $matches = [];
-                $result = preg_match(
-                    $route[self::ROUTE_INDEX_REX],
-                    $requestPath,
-                    $matches,
-                    PREG_UNMATCHED_AS_NULL
-                );
-                if ($result === false) {
-                    // pcre refused to evaluate the route. invalid utf-8 in the
-                    // path is the client's fault; the limit errors are ours.
-                    // either way this is not a 404: we do not know whether the
-                    // route would have matched, and it must not fall through to
-                    // a broader route.
-                    $status = preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
-                    http_response_code($status);
-                    return $status;
+                $matches = self::matchRoute($route, $requestPath);
+                if (is_int($matches)) {
+                    // pcre refused to evaluate the route. this is not a 404: we
+                    // do not know whether the route would have matched, and it
+                    // must not fall through to a broader route.
+                    http_response_code($matches);
+                    return $matches;
                 }
-                if ($result !== 1) {
-                    continue;
-                }
-                if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
-                    // the route matched only part of the path. a route with an
-                    // unbalanced ")" can close the anchor wrapper early. either
-                    // way, an anchored route must cover the whole path.
+                if ($matches === []) {
                     continue;
                 }
                 http_response_code(200);
@@ -517,11 +502,11 @@ class Phprouter
     {
         $allowed = [];
         foreach ($this->routes as $route) {
-            $state = $this->routeMatchesPath($route, $requestPath);
+            $state = self::matchRoute($route, $requestPath);
             if (is_int($state)) {
                 return $state;
             }
-            if ($state) {
+            if ($state !== []) {
                 foreach ($route[self::ROUTE_INDEX_METHODS] as $method) {
                     // with $debug off nothing has checked these, and they end
                     // up in a response header. a non-string would raise a
@@ -537,12 +522,16 @@ class Phprouter
     }
 
     /**
-     * does this route's pattern cover the path, ignoring method? used only to
-     * work out whether a method mismatch is a 405 rather than a 404.
+     * match one route's pattern against the path, ignoring the method.
      *
-     * @return bool|int true/false, or an int http status when pcre failed
+     * the single place that knows what "matched" means, so dispatch and the
+     * 404/405 decision cannot drift apart: an anchored route has to cover the
+     * whole path, and a pcre failure is never treated as "no match".
+     *
+     * @return array|int the captures on a match, [] when it does not match, or
+     *                   an int http status when pcre could not evaluate it
      */
-    private function routeMatchesPath(array $route, string $requestPath): bool|int
+    private static function matchRoute(array $route, string $requestPath): array|int
     {
         $matches = [];
         $result = preg_match(
@@ -552,12 +541,20 @@ class Phprouter
             PREG_UNMATCHED_AS_NULL
         );
         if ($result === false) {
+            // invalid utf-8 in the path is the client's fault; the limit
+            // errors are ours.
             return preg_last_error() === PREG_BAD_UTF8_ERROR ? 400 : 500;
         }
         if ($result !== 1) {
-            return false;
+            return [];
         }
-        return !$route[self::ROUTE_INDEX_ANCHORED] || $matches[0] === $requestPath;
+        if ($route[self::ROUTE_INDEX_ANCHORED] && $matches[0] !== $requestPath) {
+            // the route matched only part of the path. a route with an
+            // unbalanced ")" can close the anchor wrapper early. either way,
+            // an anchored route must cover the whole path.
+            return [];
+        }
+        return $matches;
     }
 
     /**
