@@ -136,4 +136,4 @@ registration runs on every request.
 - a broken regex is a `500` rather than a silent 404, and no longer falls
   through; with `$debug` it throws at registration.
 - an unusable request target or missing method is `400`, not `404`.
-- php 8.2 is required.
+- php >=8.2 is required.
