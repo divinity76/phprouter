@@ -1,6 +1,7 @@
 {
     "name": "divinity76/phprouter",
     "description": "php router",
+    "version": "2.0.0",
     "keywords": ["router", "routing"],
     "homepage": "https://github.com/divinity76/phprouter",
     "type": "library",

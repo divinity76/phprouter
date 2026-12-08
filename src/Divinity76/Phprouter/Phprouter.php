@@ -24,17 +24,12 @@ class Phprouter
     private array $routes = [];
 
     /**
-     * when true, routes are validated as they are registered: the method is
-     * checked against the http token grammar and the regex is compiled.
+     * validate routes as they are registered: the method against the http
+     * token grammar, and the regex by compiling it.
      *
-     * that costs real time on every request, because php has no shared
-     * process and a router's registration code runs again for each one. it
-     * measured roughly 0.6 us per registered route here, so a 200-route table
-     * pays about 0.36 ms per request for it. it is a development aid, so it is
-     * off by default.
-     *
-     * a malformed route still fails loudly without it, just later: a bad
-     * method never matches, and a bad regex is a 500 on the request that
+     * registration runs on every request (php has no shared process), so this
+     * is off by default. a malformed route still fails without it, just later:
+     * a bad method never matches, a bad regex is a 500 on the request that
      * reaches it.
      */
     public bool $debug = false;
@@ -151,11 +146,14 @@ class Phprouter
         $this->not_allowed_cb = $cb;
     }
 
-    public function trigger404(...$args): void
+    /**
+     * respond 404.
+     */
+    private function trigger404(string $path, string $method): void
     {
         http_response_code(404);
         if ($this->not_found_cb !== null) {
-            ($this->not_found_cb)(...$args);
+            ($this->not_found_cb)($path, $method);
         }
     }
 
@@ -341,21 +339,10 @@ class Phprouter
     }
 
     /**
-     * call a handler, throw its output away, and report its length as
-     * Content-Length, for HEAD.
+     * call a handler for HEAD: measure its output into Content-Length, then
+     * throw it away (RFC 9110 9.3.2 wants the GET headers without the body).
      *
-     * RFC 9110 9.3.2 says a HEAD response should carry the header fields the
-     * GET response would have, and Content-Length is the one that matters: it
-     * is how a client sizes a download without fetching it. the body is
-     * produced and measured here, then discarded.
-     *
-     * a callback buffer counts what is written and returns '' so nothing is
-     * kept: the body is never held in memory just to be measured.
-     *
-     * the buffer level is restored to whatever it was before the call rather
-     * than closed once: a handler that opens a buffer of its own and does not
-     * close it would otherwise leave the level raised, swallowing output for
-     * the rest of the request.
+     * a callback buffer returns '' so the body is counted but never held.
      */
     private static function callDiscardingOutput(callable $cb): void
     {
@@ -477,9 +464,7 @@ class Phprouter
      */
     private static function hasHeader(string $name): bool
     {
-        // substr_compare() rather than strtolower() + str_starts_with(): the
-        // case-insensitive flag avoids allocating a lowercase copy of every
-        // header, which measured ~15% faster over a typical header list.
+        // substr_compare(..., true), not strtolower(): ~15% faster here.
         $prefix = $name . ':';
         $length = strlen($prefix);
         foreach (headers_list() as $header) {
@@ -580,10 +565,7 @@ class Phprouter
     private static function buildArguments(array $matches): array
     {
         unset($matches[0]); // the full match
-        // a plain loop, not array_filter(): on php 8.5 this measured ~1.8x
-        // faster for positional routes and ~1.3x for named ones, since
-        // array_filter invokes a callable per element. it also collects the
-        // named captures in the same pass.
+        // loop, not array_filter(): ~1.8x faster, and collects in one pass.
         $named = [];
         foreach ($matches as $key => $value) {
             if (is_string($key)) {
